@@ -1,0 +1,14 @@
+Django release: {{ .Release.Name }}
+
+Check readiness and autoscaling:
+  kubectl -n {{ .Release.Namespace }} get pods,svc,hpa
+  kubectl -n {{ .Release.Namespace }} top pods
+
+Run the database migrations once after the first installation:
+  kubectl -n {{ .Release.Namespace }} exec deployment/{{ include "django-app.fullname" . }} -- python manage.py migrate --noinput
+
+Get the external hostname (the AWS LoadBalancer may take a few minutes):
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "django-app.fullname" . }}
+
+Open http://<EXTERNAL-IP>/admin/login/ (the application has no home page).
+HPA requires a working Metrics Server.
