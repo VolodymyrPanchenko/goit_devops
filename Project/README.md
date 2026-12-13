@@ -1,4 +1,4 @@
-# Домашнє завдання 7: Helm, Kubernetes та AWS
+# Домашнє завдання 8–9: Jenkins, Argo CD та GitOps
 
 Автор: Панченко Володимир Леонідович.
 
@@ -233,7 +233,7 @@ terraform output -raw jenkins_admin_password_command
 
 Перша команда виводить команду `port-forward` для запуску в окремому терміналі. Після її запуску Jenkins доступний за `http://localhost:8080`. Друга виводить PowerShell-команду читання та декодування пароля з Kubernetes Secret; її потрібно виконати окремо. Ім'я адміністратора — `admin`.
 
-Підготовлено код Jenkins та його інфраструктурних залежностей. `terraform apply` для цих змін ще не виконувався. Налаштування конвеєра та підготовленого модуля Argo CD наведено нижче.
+Jenkins, його інфраструктурні залежності та Argo CD встановлено через Terraform. Налаштування конвеєра й результати наскрізної перевірки наведено нижче.
 
 ## Заняття 8–9: Jenkinsfile та GitOps-репозиторій
 
@@ -263,7 +263,7 @@ terraform output -raw jenkins_admin_password_command
 
 Облікові дані GitHub передаються через `withCredentials` і тимчасовий `GIT_ASKPASS`: URL репозиторію не містить токена, файл askpass містить лише посилання на змінні середовища та видаляється після завершення етапу командної оболонки. Одночасні запуски завдання вимкнено. Якщо відправлення змін конфліктує зі сторонніми змінами, завдання завершується помилкою, не переписуючи історію `main`.
 
-Jenkinsfile перевірено локально; реальна збірка, публікація образу в ECR та запуск завдання ще не виконувалися. Код Jenkins та Argo CD підготовлено, але цією конфігурацією їх ще не встановлено.
+Jenkinsfile пройшов перевірку валідатором Declarative Pipeline та реальний запуск. Jenkins і Argo CD встановлено; підтверджені результати наведено в кінці README.
 
 ## Заняття 8–9: Argo CD
 
@@ -336,4 +336,55 @@ kubectl get deployment django-app -n default -o jsonpath='{.spec.template.spec.c
 
 Очікувані стани — `Synced` та `Healthy`. Успішне завершення Helm-релізів саме по собі не підтверджує ці стани Application. Після передачі Django під керування Argo CD не виконуйте для нього окремі `helm upgrade` або `helm uninstall`: подальші зміни надходять через Git.
 
-На цьому етапі виконано лише локальні перевірки Terraform і рендеринг Helm-чартів. LoadBalancer та інші ресурси не створювалися; `terraform plan` і `terraform apply` для цих змін не запускалися. Наскрізну перевірку Jenkins → ECR → Git → Argo CD → EKS ще не виконано.
+Terraform-конфігурацію застосовано. Наскрізну перевірку Jenkins → ECR → Git → Argo CD → EKS виконано 13 грудня 2026 року; докази наведено нижче.
+
+## Підтверджена наскрізна перевірка — 13 грудня 2026 року
+
+Jenkins успішно виконав усі три етапи завдання `django-ci`, а Argo CD автоматично застосував новий образ без ручного запуску синхронізації.
+
+| Перевірка | Підтверджений результат |
+| --- | --- |
+| Jenkins | Збірка №4, `SUCCESS`, тривалість приблизно 72 секунди |
+| Вихідний коміт | `e6d001858ee6f41d647457d094244da71ecae1be`, гілка `lesson-8-9` |
+| Тег ECR | `e6d001858ee6-4` у `lesson-5-ecr` |
+| Digest образу | `sha256:b9bb7c8944c7a3fd898dc48f6c9bbe1b0a482546b8f84780e23523235236fdf4` |
+| GitOps | Коміт `8b9aa3ba4ec44302c1ec3efac5ebf106de82f069` від `Jenkins` у `main` |
+| Повідомлення коміту | `Update Django image to e6d001858ee6-4` |
+| Argo CD | `Synced`, `Healthy`, ревізія `8b9aa3ba4ec44302c1ec3efac5ebf106de82f069` |
+| Deployment Django | Образ із тегом `e6d001858ee6-4`, дві оновлені та дві готові репліки |
+| HTTP-перевірка | `/admin/login/` на наявному LoadBalancer Django повернув `200` після оновлення |
+
+[Коміт Jenkins у GitOps-репозиторії](https://github.com/VolodymyrPanchenko/goit-devops-gitops/commit/8b9aa3ba4ec44302c1ec3efac5ebf106de82f069). [Лог збірки №4](http://localhost:8081/job/django-ci/4/console) доступний під час роботи локального тунелю до Jenkins.
+
+Фрагмент фактичного лога збірки №4:
+
+```text
+[Pipeline] { (Checkout source)
+[Pipeline] { (Build and push to ECR)
+INFO[0013] Pushing image to 120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:e6d001858ee6-4
+INFO[0014] Pushed 120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr@sha256:b9bb7c8944c7a3fd898dc48f6c9bbe1b0a482546b8f84780e23523235236fdf4
+[Pipeline] { (Update GitOps main)
+[main 8b9aa3b] Update Django image to e6d001858ee6-4
+Finished: SUCCESS
+```
+
+Перевірка застосованого образу та стану:
+
+```text
+deployment "django-app" successfully rolled out
+120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:e6d001858ee6-4
+2 updated, 2 ready
+Synced
+Healthy
+8b9aa3ba4ec44302c1ec3efac5ebf106de82f069
+```
+
+У конфігурації Jenkins увімкнено `controller.installLatestPlugins: true` та `controller.overwritePlugins: true`, щоб завантажувати узгоджені залежності й замінювати попередній набір плагінів на PVC. Після перезапуску підтверджено активність Declarative Pipeline. Необов'язкову опцію `timestamps()` прибрано; рядок зміни `image.tag` екрановано для виконання через Groovy.
+
+Якщо порт `8080` зайнятий локальним Jenkins, для Jenkins в EKS використовуйте окремий порт:
+
+```powershell
+kubectl --context arn:aws:eks:us-west-2:120569629086:cluster/lesson-7-eks -n jenkins port-forward svc/jenkins 8081:8080
+```
+
+Тоді відкрийте `http://127.0.0.1:8081/`. Термінал із тунелем має залишатися відкритим.
