@@ -15,7 +15,9 @@ controller:
       cpu: '1'
       memory: 1536Mi
   javaOpts: '-Xms256m -Xmx1024m'
-  installLatestPlugins: false
+  # Узгоджені залежності плагінів замінюють несумісний набір на PVC.
+  installLatestPlugins: true
+  overwritePlugins: true
   JCasC:
     defaultConfig: true
 
