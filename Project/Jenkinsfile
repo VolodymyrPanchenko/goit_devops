@@ -4,7 +4,6 @@ pipeline {
     options {
         skipDefaultCheckout(true)
         disableConcurrentBuilds()
-        timestamps()
         timeout(time: 30, unit: 'MINUTES')
     }
 
@@ -84,7 +83,7 @@ awk '
     /^image:[[:space:]]*$/ { in_image = 1; print; next }
     in_image && /^[^[:space:]#]/ { in_image = 0 }
     in_image && /^  tag:[[:space:]]*/ {
-        printf "  tag: \"%s\"\n", ENVIRON["IMAGE_TAG"]
+        printf "  tag: \\"%s\\"\\n", ENVIRON["IMAGE_TAG"]
         changed++
         next
     }
