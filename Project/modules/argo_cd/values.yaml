@@ -1,0 +1,32 @@
+server:
+  service:
+    type: LoadBalancer
+    servicePortHttps: 443
+
+applications:
+  - name: django-app
+    project: default
+    source:
+      repoURL: https://github.com/VolodymyrPanchenko/goit-devops-gitops.git
+      path: charts/django-app
+      targetRevision: main
+      helm:
+        releaseName: django-app
+        valueFiles:
+          - values.yaml
+    destination:
+      server: https://kubernetes.default.svc
+      namespace: default
+    syncPolicy:
+      automated:
+        prune: true
+        selfHeal: true
+
+# Публічний репозиторій: для читання токен не потрібен.
+repositories:
+  - name: django-app
+    url: https://github.com/VolodymyrPanchenko/goit-devops-gitops.git
+
+repoConfig:
+  insecure: 'false'
+  enableLfs: 'false'

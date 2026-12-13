@@ -1,0 +1,114 @@
+# Rendered by Terraform templatefile; no passwords or AWS access keys are stored here.
+fullnameOverride: jenkins
+
+controller:
+  numExecutors: 0
+  serviceType: ClusterIP
+  admin:
+    username: admin
+    createSecret: true
+  resources:
+    requests:
+      cpu: 250m
+      memory: 768Mi
+    limits:
+      cpu: '1'
+      memory: 1536Mi
+  javaOpts: '-Xms256m -Xmx1024m'
+  installLatestPlugins: false
+  JCasC:
+    defaultConfig: true
+
+agent:
+  enabled: true
+  podName: kaniko-git
+  customJenkinsLabels:
+    - kaniko-git
+  containerCap: 1
+  instanceCap: 1
+  namespace: '${namespace}'
+  serviceAccount: '${agent_service_account_name}'
+  workingDir: /home/jenkins/agent
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  yamlMergeStrategy: merge
+  yamlTemplate: |-
+    apiVersion: v1
+    kind: Pod
+    spec:
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: kaniko
+          image: gcr.io/kaniko-project/executor:v1.23.2-debug
+          command: ['/busybox/cat']
+          tty: true
+          workingDir: /home/jenkins/agent
+          securityContext:
+            runAsUser: 0
+          env:
+            - name: AWS_REGION
+              value: '${aws_region}'
+            - name: AWS_DEFAULT_REGION
+              value: '${aws_region}'
+            - name: AWS_SDK_LOAD_CONFIG
+              value: 'true'
+            - name: AWS_EC2_METADATA_DISABLED
+              value: 'true'
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: '1'
+              memory: 1Gi
+          volumeMounts:
+            - name: kaniko-docker-config
+              mountPath: /kaniko/.docker
+              readOnly: true
+        - name: git
+          image: alpine/git:2.47.2
+          command: ['/bin/cat']
+          tty: true
+          workingDir: /home/jenkins/agent
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+          env:
+            - name: HOME
+              value: /home/jenkins/agent
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+      volumes:
+        - name: kaniko-docker-config
+          configMap:
+            name: jenkins-kaniko-docker
+
+serviceAccount:
+  create: true
+  name: jenkins-controller
+
+serviceAccountAgent:
+  create: true
+  name: '${agent_service_account_name}'
+  annotations:
+    eks.amazonaws.com/role-arn: '${agent_role_arn}'
+
+rbac:
+  create: true
+
+persistence:
+  enabled: true
+  storageClass: '${storage_class_name}'
+  accessMode: ReadWriteOnce
+  size: 8Gi

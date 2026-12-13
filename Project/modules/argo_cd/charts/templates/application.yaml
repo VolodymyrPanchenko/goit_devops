@@ -1,0 +1,16 @@
+{{- range .Values.applications }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ required "Потрібна назва Application" .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+spec:
+  project: {{ default "default" .project | quote }}
+  source:
+    {{- toYaml .source | nindent 4 }}
+  destination:
+    {{- toYaml .destination | nindent 4 }}
+  syncPolicy:
+    {{- toYaml .syncPolicy | nindent 4 }}
+{{- end }}

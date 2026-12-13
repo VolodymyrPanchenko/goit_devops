@@ -1,0 +1,5 @@
+apiVersion: v2
+name: argo-apps
+description: Створення Argo CD Application та налаштування Git-репозиторію
+version: 0.1.0
+type: application

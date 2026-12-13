@@ -1,17 +1,19 @@
-# Django Helm chart
+# Helm-чарт Django
 
-This chart deploys the lesson-4 Django application from ECR, exposes port 8000 through a LoadBalancer on port 80, and scales from 2 to 6 replicas at 70% CPU utilization. CPU requests are set to 100m per pod. Metrics Server must be available in the cluster for HPA to work.
+Цей чарт розгортає Django-застосунок із заняття 4 з образу в ECR, надає доступ до порту 8000 через LoadBalancer на порту 80 та масштабує застосунок від 2 до 6 реплік за цільового використання CPU 70%. Запит CPU становить 100m на под. Для роботи HPA у кластері має бути Metrics Server.
 
-`config` in `values.yaml` becomes a ConfigMap and is loaded with `envFrom`. The PostgreSQL password is read from the existing `postgres` Secret, key `postgres-password`, in the release namespace. PostgreSQL must already be running there with database and user `django`.
+Розділ `config` у `values.yaml` перетворюється на ConfigMap і підключається через `envFrom`. Пароль PostgreSQL читається з наявного Secret `postgres`, ключ `postgres-password`, у просторі імен релізу. PostgreSQL має вже працювати в цьому просторі імен із базою даних і користувачем `django`.
 
-`ALLOWED_HOSTS: "*"` is used for this homework's generated LoadBalancer hostname. Set an explicit hostname when using a fixed domain. The Django settings file must read `ALLOWED_HOSTS` from the environment, so rebuild the image before deploying this chart. Version 1.1 contains that source change; the previously uploaded 1.0 image does not.
+`ALLOWED_HOSTS: "*"` використовується для автоматично створеного імені LoadBalancer у цьому домашньому завданні. Для постійного домену вкажіть конкретне ім'я. Налаштування Django мають читати `ALLOWED_HOSTS` зі змінної середовища, тому перед розгортанням чарта потрібно перебудувати образ. Версія 1.1 містить цю зміну; раніше завантажений образ 1.0 її не містить.
 
-Run these commands in PowerShell from the `lesson-7` directory:
+Для ручного розгортання виконуйте ці команди в PowerShell із каталогу `Project` основного репозиторію:
 
 ```powershell
 $image = '120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:1.1'
+
 docker build -t $image ./django
 aws ecr get-login-password --region us-west-2 | docker login --username AWS --password-stdin 120569629086.dkr.ecr.us-west-2.amazonaws.com
+
 docker push $image
 
 helm lint ./charts/django-app --strict
@@ -23,8 +25,8 @@ kubectl top pods
 helm test django-app --logs
 ```
 
-Check each command succeeds before running the next one. The Helm commands require `helm.exe` in PATH; it is installed locally at `C:\ProgramData\chocolatey\bin\helm.exe`.
+Перевіряйте успішне завершення кожної команди перед запуском наступної. Для команд Helm потрібен `helm.exe` у PATH; локально він установлений у `C:\ProgramData\chocolatey\bin\helm.exe`.
 
-Open `http://<LoadBalancer hostname>/admin/login/`. There is no application route at `/`. To create an administrator account, run `kubectl exec -it deployment/django-app -- python manage.py createsuperuser`.
+Відкрийте `http://<LoadBalancer hostname>/admin/login/`. Маршрут `/` у застосунку не визначено. Для створення адміністратора виконайте `kubectl exec -it deployment/django-app -- python manage.py createsuperuser`.
 
-The chart does not install PostgreSQL or Metrics Server. If HPA reports CPU as `<unknown>`, check `kubectl get apiservice v1beta1.metrics.k8s.io` and `kubectl top pods` before testing autoscaling.
+Чарт не встановлює PostgreSQL або Metrics Server. Якщо HPA показує CPU як `<unknown>`, перед перевіркою масштабування виконайте `kubectl get apiservice v1beta1.metrics.k8s.io` та `kubectl top pods`.

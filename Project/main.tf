@@ -1,5 +1,43 @@
+terraform {
+  required_providers {
+    aws = {
+      source = "hashicorp/aws"
+    }
+    helm = {
+      source = "hashicorp/helm"
+    }
+    kubernetes = {
+      source = "hashicorp/kubernetes"
+    }
+  }
+}
+
 provider "aws" {
   region = "us-west-2"
+}
+
+provider "kubernetes" {
+  host                   = module.eks.cluster_endpoint
+  cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+
+  exec {
+    api_version = "client.authentication.k8s.io/v1beta1"
+    command     = "aws"
+    args        = ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", "us-west-2"]
+  }
+}
+
+provider "helm" {
+  kubernetes = {
+    host                   = module.eks.cluster_endpoint
+    cluster_ca_certificate = base64decode(module.eks.cluster_certificate_authority_data)
+
+    exec = {
+      api_version = "client.authentication.k8s.io/v1beta1"
+      command     = "aws"
+      args        = ["eks", "get-token", "--cluster-name", module.eks.cluster_name, "--region", "us-west-2"]
+    }
+  }
 }
 
 module "s3_backend" {
@@ -29,4 +67,37 @@ module "eks" {
 
   cluster_name = "lesson-7-eks"
   subnet_ids   = module.vpc.private_subnet_ids
+}
+module "jenkins" {
+  source = "./modules/jenkins"
+
+  providers = {
+    aws        = aws
+    helm       = helm
+    kubernetes = kubernetes
+  }
+
+  cluster_name       = module.eks.cluster_name
+  oidc_provider_arn  = module.eks.oidc_provider_arn
+  oidc_issuer_url    = module.eks.oidc_issuer_url
+  ecr_repository_arn = module.ecr.repository_arn
+  aws_region         = "us-west-2"
+
+  depends_on = [module.eks]
+}
+
+module "argo_cd" {
+  source = "./modules/argo_cd"
+
+  providers = {
+    aws        = aws
+    helm       = helm
+    kubernetes = kubernetes
+  }
+
+  name          = "argo-cd"
+  namespace     = "argocd"
+  chart_version = "5.46.4"
+
+  depends_on = [module.eks]
 }
