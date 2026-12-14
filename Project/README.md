@@ -22,18 +22,22 @@ Metrics Server -> CPU-метрики -> HPA -> від 2 до 6 подів Django
 ## Структура
 
 ```text
-lesson-7/
+Project/
   main.tf
   backend.tf
   outputs.tf
   .terraform.lock.hcl
   .gitignore
   README.md
+  Jenkinsfile
+  screenshots/
   modules/
     s3-backend/
     vpc/
     ecr/
     eks/
+    jenkins/
+    argo_cd/
   django/
     Dockerfile
     requirements.txt
@@ -54,7 +58,7 @@ lesson-7/
 
 ## Передумови
 
-Потрібні AWS CLI з налаштованими обліковими даними, Terraform, Docker із запущеним Docker Engine, kubectl та Helm. Наведені команди виконуються по одній у PowerShell із каталогу `lesson-7`. Після помилки наступні команди не запускайте до її усунення.
+Потрібні AWS CLI з налаштованими обліковими даними, Terraform, Docker із запущеним Docker Engine, kubectl та Helm. Наведені команди виконуються по одній у PowerShell із каталогу `Project`. Після помилки наступні команди не запускайте до її усунення.
 
 ## 1. Terraform та доступ до EKS
 
@@ -340,44 +344,27 @@ Terraform-конфігурацію застосовано. Наскрізну п
 
 ## Підтверджена наскрізна перевірка — 13 грудня 2026 року
 
-Jenkins успішно виконав усі три етапи завдання `django-ci`, а Argo CD автоматично застосував новий образ без ручного запуску синхронізації.
+Jenkins успішно виконав усі три етапи завдання `django-ci`, а Argo CD автоматично застосував новий образ без ручного запуску синхронізації. Нижче наведено результати збірки №5, зафіксовані на скриншотах 13 грудня 2026 року; це збережені докази перевірки, а не поточний стан кластера.
 
 | Перевірка | Підтверджений результат |
 | --- | --- |
-| Jenkins | Збірка №4, `SUCCESS`, тривалість приблизно 72 секунди |
-| Вихідний коміт | `e6d001858ee6f41d647457d094244da71ecae1be`, гілка `lesson-8-9` |
-| Тег ECR | `e6d001858ee6-4` у `lesson-5-ecr` |
-| Digest образу | `sha256:b9bb7c8944c7a3fd898dc48f6c9bbe1b0a482546b8f84780e23523235236fdf4` |
-| GitOps | Коміт `8b9aa3ba4ec44302c1ec3efac5ebf106de82f069` від `Jenkins` у `main` |
-| Повідомлення коміту | `Update Django image to e6d001858ee6-4` |
-| Argo CD | `Synced`, `Healthy`, ревізія `8b9aa3ba4ec44302c1ec3efac5ebf106de82f069` |
-| Deployment Django | Образ із тегом `e6d001858ee6-4`, дві оновлені та дві готові репліки |
-| HTTP-перевірка | `/admin/login/` на наявному LoadBalancer Django повернув `200` після оновлення |
+| Jenkins | Збірка №5, `SUCCESS`, запуск після зміни SCM |
+| Вихідний коміт | `0cc0e4c1d55acb9673422a65661e9d106ee463fc`, гілка `lesson-8-9` |
+| Тег ECR | `0cc0e4c1d55a-5` у `lesson-5-ecr` |
+| Digest образу | `sha256:c568644ee9e39be6f4c8848194c9fdea5c46c470c1709e49aaacc07760198576` |
+| GitOps | Коміт [`f81f8f1`](https://github.com/VolodymyrPanchenko/goit-devops-gitops/commit/f81f8f1) від `Jenkins` у `main` |
+| Повідомлення коміту | `Update Django image to 0cc0e4c1d55a-5` |
+| Argo CD | `Synced`, `Healthy`, ревізія `f81f8f1` |
+| Deployment Django | Образ із тегом `0cc0e4c1d55a-5`, дві оновлені та дві готові репліки |
 
-[Коміт Jenkins у GitOps-репозиторії](https://github.com/VolodymyrPanchenko/goit-devops-gitops/commit/8b9aa3ba4ec44302c1ec3efac5ebf106de82f069). [Лог збірки №4](http://localhost:8081/job/django-ci/4/console) доступний під час роботи локального тунелю до Jenkins.
+### Скриншоти перевірки
 
-Фрагмент фактичного лога збірки №4:
+Докази збережено в [каталозі screenshots](screenshots/). Вони доступні в GitHub без локального тунелю до Jenkins:
 
-```text
-[Pipeline] { (Checkout source)
-[Pipeline] { (Build and push to ECR)
-INFO[0013] Pushing image to 120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:e6d001858ee6-4
-INFO[0014] Pushed 120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr@sha256:b9bb7c8944c7a3fd898dc48f6c9bbe1b0a482546b8f84780e23523235236fdf4
-[Pipeline] { (Update GitOps main)
-[main 8b9aa3b] Update Django image to e6d001858ee6-4
-Finished: SUCCESS
-```
-
-Перевірка застосованого образу та стану:
-
-```text
-deployment "django-app" successfully rolled out
-120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:e6d001858ee6-4
-2 updated, 2 ready
-Synced
-Healthy
-8b9aa3ba4ec44302c1ec3efac5ebf106de82f069
-```
+- [Успішна збірка Jenkins №5](screenshots/jenkins-build-5-success.jpg) — статус `SUCCESS` і вихідний коміт.
+- [Публікація образу Kaniko в ECR](screenshots/jenkins-build-5-kaniko.jpg) — тег `0cc0e4c1d55a-5` та digest образу.
+- [Оновлення GitOps і завершення конвеєра](screenshots/jenkins-build-5-console.jpg) — коміт `f81f8f1`, відправлення в `main` і `Finished: SUCCESS`.
+- [Argo CD після автоматичної синхронізації](screenshots/argo-cd-healthy.jpg) — стани `Synced` і `Healthy` для `django-app`.
 
 У конфігурації Jenkins увімкнено `controller.installLatestPlugins: true` та `controller.overwritePlugins: true`, щоб завантажувати узгоджені залежності й замінювати попередній набір плагінів на PVC. Після перезапуску підтверджено активність Declarative Pipeline. Необов'язкову опцію `timestamps()` прибрано; рядок зміни `image.tag` екрановано для виконання через Groovy.
 
