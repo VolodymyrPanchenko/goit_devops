@@ -18,8 +18,46 @@ controller:
   # Узгоджені залежності плагінів замінюють несумісний набір на PVC.
   installLatestPlugins: true
   overwritePlugins: true
+  additionalPlugins:
+    - job-dsl:3759.v91c1108cc4dd
+  # Токен монтується з наявного Secret, без значення у Helm/Terraform.
+  additionalExistingSecrets:
+    - name: jenkins-gitops
+      keyName: token
   JCasC:
     defaultConfig: true
+    configScripts:
+      github-credentials: |
+        credentials:
+          system:
+            domainCredentials:
+              - credentials:
+                  - usernamePassword:
+                      scope: GLOBAL
+                      id: github-gitops
+                      description: GitHub access for the GitOps repository
+                      username: VolodymyrPanchenko
+                      password: "$${jenkins-gitops-token}"
+      pipeline-job: |
+        jobs:
+          - script: >
+              pipelineJob('django-ci') {
+                description('Django CI/CD managed by JCasC and Job DSL')
+                definition {
+                  cpsScm {
+                    scm {
+                      git {
+                        remote {
+                          url('https://github.com/VolodymyrPanchenko/goit_devops.git')
+                        }
+                        branch('*/lesson-8-9')
+                      }
+                    }
+                    scriptPath('Project/Jenkinsfile')
+                    lightweight(true)
+                  }
+                }
+              }
 
 agent:
   enabled: true

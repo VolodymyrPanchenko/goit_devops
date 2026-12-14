@@ -83,7 +83,7 @@ terraform validate
 terraform plan -out="lesson-8-9.tfplan"
 ```
 
-Перегляньте план і лише після цього застосуйте його:
+Перед застосуванням підготуйте Secret `jenkins-gitops`, як описано в розділі «Автоматичне налаштування Jenkins через JCasC». Перегляньте план і лише після цього застосуйте його:
 
 ```powershell
 terraform apply "lesson-8-9.tfplan"
@@ -122,12 +122,41 @@ Jenkins, його інфраструктурні залежності та Argo 
 
 Другий репозиторій: [goit-devops-gitops](https://github.com/VolodymyrPanchenko/goit-devops-gitops), гілка `main`, чарт `charts/django-app`. Jenkins оновлює `image.tag` у цьому репозиторії. Локальний `Project/charts/django-app` залишається вихідною копією із заняття 7.
 
-Налаштування Jenkins job:
+### Автоматичне налаштування Jenkins через JCasC
 
-1. У `Manage Jenkins -> Credentials -> System -> Global credentials` створити облікові дані типу **Username with password**: ID `github-gitops`, Username `VolodymyrPanchenko`, Password — створений токен GitHub із деталізованими правами. Токен повинен мати `Contents: Read and write` лише для `goit-devops-gitops`. Не додавати його до Git, налаштувань Terraform або Jenkinsfile.
-2. Перед налаштуванням завдання зберегти та опублікувати зміни основного репозиторію в гілці `lesson-8-9`, щоб GitHub містив `Project/Jenkinsfile` і каталог `Project/django`.
-3. Створити завдання **Pipeline** з **Pipeline script from SCM -> Git**, Repository URL `https://github.com/VolodymyrPanchenko/goit_devops.git`, Branch Specifier `*/lesson-8-9`, Script Path `Project/Jenkinsfile`. Для читання публічного основного репозиторію облікові дані не потрібні; `github-gitops` використовується всередині конвеєра лише для другого репозиторію.
-4. Один раз натиснути **Build Now**. Конвеєр використовує агента з міткою `kaniko-git`; після першого запуску перевіряє зміни SCM кожні п'ять хвилин.
+У `modules/jenkins/values.yaml` описано:
+
+- `controller.JCasC.configScripts.github-credentials` — системні облікові дані типу `Username with password`, ID `github-gitops`, scope `GLOBAL`;
+- `controller.JCasC.configScripts.pipeline-job` — Job DSL, який створює або оновлює Pipeline job `django-ci`: репозиторій `goit_devops`, гілка `*/lesson-8-9`, Script Path `Project/Jenkinsfile`;
+- `controller.additionalPlugins` — плагін `job-dsl`, який забезпечує створення job через JCasC;
+- `controller.additionalExistingSecrets` — монтування ключа `token` із Kubernetes Secret `jenkins-gitops` для JCasC.
+
+Після застосування конфігурації credentials і job створюються автоматично; вручну створювати їх в інтерфейсі Jenkins не потрібно. Токен має права `Contents: Read and write` лише для `goit-devops-gitops`. Значення токена не передається у Terraform або Helm values: JCasC читає його з файла Secret під час запуску Jenkins. Запис `$${jenkins-gitops-token}` у Terraform-шаблоні перетворюється на `${jenkins-gitops-token}` для JCasC.
+
+Перед першим застосуванням оновленого Jenkins створіть Secret у просторі імен `jenkins`, який уже існує після попереднього розгортання. Використайте чинний GitHub-токен; вводьте його у прихованому запиті, не вставляйте у команду:
+
+```powershell
+$secureToken = Read-Host 'GitHub token для GitOps' -AsSecureString
+$tokenPointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureToken)
+try {
+    $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenPointer)
+    $secret = @{
+        apiVersion = 'v1'
+        kind = 'Secret'
+        metadata = @{ name = 'jenkins-gitops'; namespace = 'jenkins' }
+        type = 'Opaque'
+        stringData = @{ token = $token }
+    } | ConvertTo-Json -Depth 5 -Compress
+    $secret | kubectl apply --server-side --field-manager=gitops-bootstrap -f -
+} finally {
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenPointer)
+    Remove-Variable token, secret, secureToken -ErrorAction SilentlyContinue
+}
+```
+
+Secret є зовнішнім вхідним параметром розгортання; його потрібно відновити після видалення простору імен. Потім створіть новий Terraform plan та застосуйте його за інструкцією вище. Старий збережений plan не містить змін JCasC. Повторне застосування JCasC оновлює job `django-ci` з тим самим ім'ям, зберігаючи історію збірок.
+
+Після запуску Jenkins відкрийте автоматично створене завдання й один раз натисніть **Build Now**. Jenkinsfile налаштує перевірку змін SCM кожні п'ять хвилин. Для читання публічного основного репозиторію облікові дані не потрібні; `github-gitops` використовується всередині конвеєра для запису до GitOps-репозиторію.
 
 Етапи `Project/Jenkinsfile`:
 
@@ -143,7 +172,7 @@ Jenkinsfile пройшов перевірку валідатором Declarative
 ## Перевірка Jenkins job
 
 1. Відкрийте Jenkins через тунель, увійдіть і перейдіть до завдання `django-ci`.
-2. Натисніть **Build Now**, відкрийте номер нової збірки та **Console Output**.
+2. Після застосування JCasC переконайтеся, що job має опис `Django CI/CD managed by JCasC and Job DSL`, а в `Manage Jenkins -> Credentials -> System` є ID `github-gitops`. Натисніть **Build Now**, відкрийте номер нової збірки та **Console Output**.
 3. Переконайтеся, що виконано етапи `Checkout source`, `Build and push to ECR` та `Update GitOps main`. У консолі мають бути повідомлення Kaniko `Pushed`, відправлення коміту в `main` та `Finished: SUCCESS`.
 4. Скопіюйте тег образу з лога та перевірте його в ECR:
 
@@ -229,6 +258,8 @@ kubectl get deployment django-app -n default -o jsonpath='{.spec.template.spec.c
 Terraform-конфігурацію застосовано. Наскрізну перевірку Jenkins → ECR → Git → Argo CD → EKS виконано 13 грудня 2026 року; докази наведено нижче.
 
 ## Підтверджена наскрізна перевірка — 13 грудня 2026 року
+
+Наведені нижче докази отримано до додавання автоматичного створення credentials і job через JCasC. Оновлену конфігурацію JCasC потрібно застосувати й перевірити окремо; ці скриншоти не підтверджують її застосування.
 
 Jenkins успішно виконав усі три етапи завдання `django-ci`, а Argo CD автоматично застосував новий образ без ручного запуску синхронізації. Нижче наведено результати збірки №5, зафіксовані на скриншотах 13 грудня 2026 року; це збережені докази перевірки, а не поточний стан кластера.
 
