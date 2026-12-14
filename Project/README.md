@@ -2,22 +2,23 @@
 
 Автор: Панченко Володимир Леонідович.
 
-Проєкт розгортає Django-застосунок із теми 4 в Amazon EKS через власний Helm-чарт. Terraform керує VPC, ECR, EKS та віддаленим backend. Helm створює Deployment, ConfigMap, Service типу LoadBalancer і HPA.
+Проєкт реалізує повний CI/CD для Django: Jenkins збирає Docker-образ за допомогою Kaniko, публікує його в Amazon ECR і оновлює `image.tag` у Helm-чарті іншого Git-репозиторію. Argo CD відстежує гілку `main` цього репозиторію та автоматично оновлює застосунок в EKS. Jenkins і Argo CD встановлюються через Terraform та Helm.
 
-## Архітектура
+## Схема CI/CD
 
 ```text
-Браузер -> AWS LoadBalancer:80 -> Service django-app -> Django:8000
-                                                     |
-                                                     v
-                                              PostgreSQL:5432
-
-ECR -> Docker-образ Django 1.1 -> Deployment
-ConfigMap + існуючий Secret postgres -> змінні середовища Django
-Metrics Server -> CPU-метрики -> HPA -> від 2 до 6 подів Django
+GitHub: goit_devops, гілка lesson-8-9
+  -> Jenkins job django-ci -> Kubernetes Agent (Git + Kaniko)
+  -> збірка Project/django/Dockerfile
+  -> ECR lesson-5-ecr:<12 символів SHA>-<BUILD_NUMBER>
+  -> GitOps: goit-devops-gitops/main, charts/django-app/values.yaml
+  -> Argo CD Application django-app (автоматична синхронізація)
+  -> EKS lesson-7-eks -> Deployment Django
 ```
 
-Регіон AWS: `us-west-2`. Кластер: `lesson-7-eks`. ECR: `lesson-5-ecr`. У кластері використовуються дві робочі ноди `t3.medium` у приватних підмережах VPC попереднього завдання. Група робочих вузлів допускає 2–3 ноди; HPA окремо масштабує кількість подів застосунку.
+## Наявна інфраструктура
+
+Використано код та інфраструктуру попередніх завдань: VPC, EKS `lesson-7-eks`, ECR `lesson-5-ecr` і backend S3 + DynamoDB у регіоні `us-west-2`. Django використовує наявні PostgreSQL та Secret `postgres` у просторі імен `default`. Наявний Helm-чарт Django містить Deployment, Service, ConfigMap і HPA; Metrics Server залишається його залежністю. Jenkins і Argo CD використовують ці компоненти без повторного встановлення.
 
 ## Структура
 
@@ -31,192 +32,70 @@ Project/
   README.md
   Jenkinsfile
   screenshots/
-  modules/
-    s3-backend/
-    vpc/
-    ecr/
-    eks/
-    jenkins/
-    argo_cd/
   django/
     Dockerfile
     requirements.txt
     manage.py
     playground/
-  charts/django-app/
+  charts/django-app/          # Вихідний чарт із заняття 7
     Chart.yaml
     values.yaml
-    README.md
     templates/
-      deployment.yaml
-      service.yaml
-      configmap.yaml
-      hpa.yaml
-      tests/test-connection.yaml
-      ...
+  modules/
+    s3-backend/
+    vpc/
+    ecr/
+    eks/
+      eks.tf
+      aws_ebs_csi_driver.tf
+      variables.tf
+      outputs.tf
+    jenkins/
+      jenkins.tf
+      variables.tf
+      providers.tf
+      values.yaml
+      outputs.tf
+    argo_cd/
+      argo_cd.tf
+      variables.tf
+      providers.tf
+      values.yaml
+      outputs.tf
+      charts/
+        Chart.yaml
+        values.yaml
+        templates/
+          application.yaml
+          repository.yaml
 ```
 
-## Передумови
+Робочий чарт для Argo CD розміщено в окремому [GitOps-репозиторії](https://github.com/VolodymyrPanchenko/goit-devops-gitops/tree/main/charts/django-app).
 
-Потрібні AWS CLI з налаштованими обліковими даними, Terraform, Docker із запущеним Docker Engine, kubectl та Helm. Наведені команди виконуються по одній у PowerShell із каталогу `Project`. Після помилки наступні команди не запускайте до її усунення.
+## Застосування Terraform
 
-## 1. Terraform та доступ до EKS
+Потрібні AWS CLI з налаштованими обліковими даними, Terraform, kubectl, Helm та доступ до наявного AWS-проєкту. Команди виконуються по одній у PowerShell із каталогу `Project`:
 
 ```powershell
 terraform init
 terraform fmt -check -recursive
 terraform validate
-terraform plan
-terraform apply
-terraform output
+terraform plan -out="lesson-8-9.tfplan"
+```
+
+Перегляньте план і лише після цього застосуйте його:
+
+```powershell
+terraform apply "lesson-8-9.tfplan"
 aws eks update-kubeconfig --region us-west-2 --name lesson-7-eks
 kubectl get nodes
+helm list -n jenkins
+helm list -n argocd
 ```
 
-`terraform apply` запускайте після перегляду плану. Конфігурація призначена для продовження попереднього завдання: backend використовує існуючий S3-бакет `goit-lesson-5-tfstate-vp`, ключ `lesson-5/terraform.tfstate` та таблицю блокування `terraform-locks`.
+Backend використовує наявний S3-бакет `goit-lesson-5-tfstate-vp`, ключ `lesson-5/terraform.tfstate` та таблицю блокування `terraform-locks`. Конфігурація продовжує попереднє завдання та використовує його state.
 
-## 2. Docker та ECR
-
-```powershell
-$image = '120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:1.1'
-docker build -t $image ./django
-aws ecr get-login-password --region us-west-2 | docker login --username AWS --password-stdin 120569629086.dkr.ecr.us-west-2.amazonaws.com
-docker push $image
-aws ecr describe-images --repository-name lesson-5-ecr --image-ids imageTag=1.1 --region us-west-2
-```
-
-Образ `1.1` містить читання `ALLOWED_HOSTS` зі змінної середовища. Django слухає порт `8000`. У вихідному коді `SECRET_KEY` читається зі змінної `DJANGO_SECRET_KEY`; за її відсутності використовується явно навчальне значення. Ця зміна підготовки до публікації не застосовувалась до вже запущеного образу `1.1`.
-
-## 3. PostgreSQL
-
-PostgreSQL встановлюється окремим Helm-реліз у просторі імен `default`:
-
-```powershell
-helm upgrade --install postgres oci://registry-1.docker.io/cloudpirates/postgres --version 0.18.0 --set-string image.tag=14 --set auth.username=django --set auth.database=django --set persistence.enabled=false --set fullnameOverride=postgres --namespace default --wait --timeout 5m
-kubectl get pods,svc -n default
-```
-
-Це навчальна конфігурація без постійного сховища: дані можуть бути втрачені після перестворення пода PostgreSQL. Якщо реліз вже встановлений і працює, повторне встановлення не потрібне.
-
-Django використовує БД та користувача `django`, Service `postgres:5432`. Пароль береться з існуючого Kubernetes Secret `postgres`, ключ `postgres-password`. Значення пароля не додається до ConfigMap або репозиторію.
-
-## 4. Metrics Server
-
-```powershell
-kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-kubectl -n kube-system rollout status deployment/metrics-server --timeout=120s
-kubectl top nodes
-```
-
-Metrics Server надає CPU-метрики для HPA. Джерело: [офіційна інструкція](https://kubernetes-sigs.github.io/metrics-server/#installation). URL `latest` завантажує актуальний реліз на момент повторного виконання.
-
-## 5. Helm-чарт Django
-
-```powershell
-helm lint ./charts/django-app --strict
-helm template django-app ./charts/django-app
-helm upgrade --install django-app ./charts/django-app --namespace default --wait --timeout 5m
-kubectl exec deployment/django-app -- python manage.py migrate --noinput
-```
-
-У `values.yaml` задано:
-
-| Параметр | Значення |
-| --- | --- |
-| Образ | `120569629086.dkr.ecr.us-west-2.amazonaws.com/lesson-5-ecr:1.1` |
-| Service | `LoadBalancer`, порт `80`, порт Django `8000` |
-| HPA | CPU, ціль `70%`, мінімум `2`, максимум `6` подів |
-| Запити / обмеження CPU | `100m` / `500m` на контейнер |
-| Запити / обмеження пам'яті | `128Mi` / `256Mi` на контейнер |
-| ConfigMap | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `ALLOWED_HOSTS` |
-| Secret | `POSTGRES_PASSWORD` через `secretKeyRef` |
-
-Deployment підключає ConfigMap через `envFrom`. Контрольна сума ConfigMap в анотації шаблону пода забезпечує оновлення подів після зміни конфігурації через Helm. Перевірки startup/readiness/liveness звертаються до `/admin/login/`.
-
-`ALLOWED_HOSTS: "*"` використовується для навчального розгортання з автоматично створеним DNS-іменем LoadBalancer. У Django залишено навчальний `DEBUG=True`; для промислового середовища потрібні окремі налаштування безпеки та сервер застосунку. Ingress/TLS як бонусне завдання не налаштовувалися.
-
-## 6. Перевірка
-
-```powershell
-helm list
-kubectl get pods,svc,hpa
-kubectl get configmap django-app
-kubectl top pods
-helm test django-app --logs
-```
-
-Адресу LoadBalancer можна отримати командою:
-
-```powershell
-kubectl get svc django-app -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
-```
-
-Відкрийте `http://<hostname>/admin/login/`. Маршрут `/` у цьому Django-проєкті не визначено. Для входу за потреби створіть адміністратора:
-
-```powershell
-kubectl exec -it deployment/django-app -- python manage.py createsuperuser
-```
-
-### Фактично підтверджений результат
-
-За результатами перевірки 7 грудня 2026 року:
-
-- Образ `1.1` завантажено в ECR; digest: `sha256:14a63a4148fafc727c1502ac2e7287a3c4af08e453502be069f00033f5dd3407`.
-- Metrics Server успішно запущено; `kubectl top nodes` показує CPU та пам'ять.
-- Helm-реліз `django-app`: `deployed`, revision `1`.
-- Два поди Django та PostgreSQL: `1/1 Running`.
-- Service `django-app` отримав зовнішнє DNS-ім'я; сторінка входу Django відкривається в браузері.
-- HPA отримує CPU-метрики: до навантаження `6–7%` при цілі `70%`; під навантаженням зафіксовано пік `437%` і масштабування `2 → 4 → 6` реплік.
-- `helm test django-app --logs`: `Phase: Succeeded`, повідомлення `remote file exists`.
-
-### Навантажувальне тестування HPA
-
-Динамічне масштабування підтверджено практично. HPA налаштовано на `2–6` реплік із цільовим використанням CPU `70%` від запитів CPU. До навантаження використання CPU становило `6–7%`.
-
-Для тестування використовувався тимчасовий под `load-generator` з BusyBox і чотирма паралельними циклами HTTP-запитів до Django. Запуск навантаження:
-
-```powershell
-kubectl run load-generator --image=busybox:1.36 --restart=Never -- /bin/sh -c 'for i in 1 2 3 4; do (while true; do wget -q -O /dev/null http://django-app/admin/login/; done) & done; wait'
-```
-
-Спостерігайте за HPA в іншому вікні PowerShell:
-
-```powershell
-kubectl get hpa django-app -w
-```
-
-Для додаткової перевірки поточної кількості подів і використання ресурсів:
-
-```powershell
-kubectl get pods
-kubectl top pods
-```
-
-Фрагмент фактичних результатів `kubectl get hpa django-app -w`:
-
-| CPU відносно запитів CPU / ціль | Репліки |
-| --- | --- |
-| `7%/70%` | `2` |
-| `6%/70%` | `2` |
-| `18%/70%` | `2` |
-| `349%/70%` | `2` |
-| `437%/70%` | `4` |
-| `365%/70%` | `6` |
-| `312%/70%` | `6` |
-
-Пікове зафіксоване використання CPU відносно запитів CPU — `437%`. HPA успішно збільшив кількість реплік: `2 → 4 → 6`. Цей відсоток розраховано від запитів CPU контейнерів, а не від усієї потужності нод.
-
-Після тестування зупиніть спостереження за допомогою `Ctrl+C` та видаліть генератор навантаження:
-
-```powershell
-kubectl delete pod load-generator --ignore-not-found
-```
-
-### Діагностика `<unknown>/70%` та виправлення Helm-тесту
-
-Під час перевірки HPA показував `<unknown>/70%`. Причиною був тестовий под Helm: він мав мітки застосунку, але не мав запитів CPU. Після його видалення HPA запрацював; у шаблоні тесту змінено мітки та додано автоматичне видалення успішного тестового пода.
-
-## Заняття 8–9: підготовка Jenkins
+## Jenkins: встановлення та доступ
 
 Додано код модуля `modules/jenkins`: `jenkins.tf`, `variables.tf`, `providers.tf`, `values.yaml`, `outputs.tf`. Провайдери передаються з кореневого `main.tf`; `values.yaml` обробляється через Terraform `templatefile`.
 
@@ -228,7 +107,7 @@ kubectl delete pod load-generator --ignore-not-found
 - ServiceAccount `jenkins-agent` отримує тимчасові AWS-права через IRSA. Публікацію дозволено лише до існуючого ECR `lesson-5-ecr`; права робочих нод не розширюються.
 - Пароль адміністратора генерує Helm-чарт. Ключі доступу AWS і пароль адміністратора у файлах не зберігаються.
 
-Після окремо погодженого розгортання команди доступу можна отримати так:
+Команди доступу після розгортання:
 
 ```powershell
 terraform output -raw jenkins_port_forward_command
@@ -239,19 +118,11 @@ terraform output -raw jenkins_admin_password_command
 
 Jenkins, його інфраструктурні залежності та Argo CD встановлено через Terraform. Налаштування конвеєра й результати наскрізної перевірки наведено нижче.
 
-## Заняття 8–9: Jenkinsfile та GitOps-репозиторій
+## Jenkinsfile та GitOps-репозиторій
 
-Другий репозиторій: https://github.com/VolodymyrPanchenko/goit-devops-gitops, гілка `main`, chart `charts/django-app`. До нього скопійовано наявний chart без зміни шаблонів та початкового тегу образу `1.1`. Надалі Jenkins змінює `image.tag` саме там. Локальний `Project/charts/django-app` залишається вихідною копією із заняття 7.
+Другий репозиторій: [goit-devops-gitops](https://github.com/VolodymyrPanchenko/goit-devops-gitops), гілка `main`, чарт `charts/django-app`. Jenkins оновлює `image.tag` у цьому репозиторії. Локальний `Project/charts/django-app` залишається вихідною копією із заняття 7.
 
-```text
-Зміна Django в goit_devops/lesson-8-9
-  -> Jenkins Agent (Git + Kaniko)
-  -> ECR lesson-5-ecr:<commit SHA>-<build number>
-  -> commit image.tag у goit-devops-gitops/main
-  -> Argo CD -> існуючий EKS (після налаштування Argo CD)
-```
-
-Після окремо погодженої установки Jenkins:
+Налаштування Jenkins job:
 
 1. У `Manage Jenkins -> Credentials -> System -> Global credentials` створити облікові дані типу **Username with password**: ID `github-gitops`, Username `VolodymyrPanchenko`, Password — створений токен GitHub із деталізованими правами. Токен повинен мати `Contents: Read and write` лише для `goit-devops-gitops`. Не додавати його до Git, налаштувань Terraform або Jenkinsfile.
 2. Перед налаштуванням завдання зберегти та опублікувати зміни основного репозиторію в гілці `lesson-8-9`, щоб GitHub містив `Project/Jenkinsfile` і каталог `Project/django`.
@@ -269,7 +140,22 @@ Jenkins, його інфраструктурні залежності та Argo 
 
 Jenkinsfile пройшов перевірку валідатором Declarative Pipeline та реальний запуск. Jenkins і Argo CD встановлено; підтверджені результати наведено в кінці README.
 
-## Заняття 8–9: Argo CD
+## Перевірка Jenkins job
+
+1. Відкрийте Jenkins через тунель, увійдіть і перейдіть до завдання `django-ci`.
+2. Натисніть **Build Now**, відкрийте номер нової збірки та **Console Output**.
+3. Переконайтеся, що виконано етапи `Checkout source`, `Build and push to ECR` та `Update GitOps main`. У консолі мають бути повідомлення Kaniko `Pushed`, відправлення коміту в `main` та `Finished: SUCCESS`.
+4. Скопіюйте тег образу з лога та перевірте його в ECR:
+
+```powershell
+$imageTag = Read-Host 'Введіть тег образу з лога Jenkins'
+aws ecr describe-images --repository-name lesson-5-ecr --region us-west-2 --image-ids "imageTag=$imageTag"
+```
+
+5. Перевірте в [історії GitOps-репозиторію](https://github.com/VolodymyrPanchenko/goit-devops-gitops/commits/main/) коміт `Update Django image to <тег-із-лога>` і значення `image.tag` у `charts/django-app/values.yaml`.
+6. Відкрийте Application `django-app` в Argo CD. Після автоматичного оновлення очікуються стани `Synced` і `Healthy`, нова Git-ревізія та той самий тег у Deployment. Команди перевірки наведено в наступному розділі.
+
+## Argo CD: встановлення та Application
 
 Модуль `modules/argo_cd` відповідає структурі навчального матеріалу:
 
@@ -319,7 +205,7 @@ helm lint ./modules/argo_cd/charts --strict --values ./modules/argo_cd/values.ya
 helm template argo-cd-apps ./modules/argo_cd/charts --namespace argocd --values ./modules/argo_cd/values.yaml
 ```
 
-Після окремо погодженого застосування Terraform:
+Доступ до Argo CD після застосування Terraform:
 
 ```powershell
 terraform output -raw argo_cd_load_balancer_hostname_command
@@ -365,8 +251,6 @@ Jenkins успішно виконав усі три етапи завдання 
 - [Публікація образу Kaniko в ECR](screenshots/jenkins-build-5-kaniko.jpg) — тег `0cc0e4c1d55a-5` та digest образу.
 - [Оновлення GitOps і завершення конвеєра](screenshots/jenkins-build-5-console.jpg) — коміт `f81f8f1`, відправлення в `main` і `Finished: SUCCESS`.
 - [Argo CD після автоматичної синхронізації](screenshots/argo-cd-healthy.jpg) — стани `Synced` і `Healthy` для `django-app`.
-
-У конфігурації Jenkins увімкнено `controller.installLatestPlugins: true` та `controller.overwritePlugins: true`, щоб завантажувати узгоджені залежності й замінювати попередній набір плагінів на PVC. Після перезапуску підтверджено активність Declarative Pipeline. Необов'язкову опцію `timestamps()` прибрано; рядок зміни `image.tag` екрановано для виконання через Groovy.
 
 Якщо порт `8080` зайнятий локальним Jenkins, для Jenkins в EKS використовуйте окремий порт:
 
