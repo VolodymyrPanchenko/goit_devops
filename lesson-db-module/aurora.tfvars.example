@@ -1,5 +1,5 @@
-# Explicit override: use with terraform plan -var-file=aurora.tfvars.example.
-# Does NOT get loaded automatically. Existing terraform.tfvars remains in RDS mode.
+# Aurora PostgreSQL. Pass explicitly with -var-file=aurora.tfvars.example.
+# Example files are not loaded automatically.
 use_aurora             = true
 engine                 = "postgres"
 engine_version         = "16.13"
@@ -8,5 +8,5 @@ instance_class         = "db.t4g.medium"
 backup_retention_period = 1
 
 # allocated_storage and multi_az apply only to ordinary RDS.
-# Applying this override to the current state deletes the ordinary RDS instance.
-# Data is not migrated. Current skip_final_snapshot=true does not retain a final snapshot.
+# Switching from an existing RDS instance replaces it; data is not migrated.
+# With skip_final_snapshot=true, deletion does not retain a final snapshot.

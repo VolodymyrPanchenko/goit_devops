@@ -56,9 +56,6 @@ Helm і Kubernetes providers потребують уже доступного AP
 Бакет і таблицю створює `bootstrap/` з окремим локальним state,
 тому вони не видаляються разом з основною інфраструктурою.
 
-Наведені далі команди - порядок майбутнього розгортання. Під час об'єднання
-не виконували apply, destroy, import або міграцію поточного state.
-
 ```powershell
 terraform -chdir=bootstrap init
 terraform -chdir=bootstrap plan
@@ -166,10 +163,18 @@ kubectl -n argocd port-forward svc/argo-cd-argocd-server 8081:443
 Argo CD `https://localhost:8081`. Паролі сервісів створюються Helm-чартами;
 їх можна отримати з Kubernetes Secrets після встановлення.
 
+HPA чарта Django потребує Metrics Server. Цей проєкт його не встановлює;
+без Metrics Server автомасштабування за CPU не працюватиме.
+
 ## Модуль БД
 
 Приклад окремого використання та запуску: [examples/database-only](examples/database-only/README.md).
 Для наявної мережі обов'язкові `name`, `vpc_id`, `subnet_ids`.
+
+- `name` - унікальний префікс імен БД та її груп, наприклад `example-db`.
+- `vpc_id` - ID наявної VPC, у якій створюється Security Group БД.
+- `subnet_ids` - список ID приватних підмереж цієї VPC щонайменше у двох різних зонах доступності.
+
 Вхід `allowed_security_group_ids` самого модуля - мапа `{ client = "sg-..." }`;
 ключі відомі під час plan, значення можуть надходити з EKS.
 Коренева змінна з тим самим ім'ям залишається набором додаткових відомих ID.
@@ -215,8 +220,21 @@ module "rds" {
 | eks_version | string | 1.37 | Версія Kubernetes |
 | enable_ci_cd | bool | false | Другий етап: Jenkins та Argo CD |
 
-Для Aurora узгоджено змінюй use_aurora=true, engine_version=16.13,
-parameter_group_family=aurora-postgresql16 та instance_class=db.t4g.medium.
+### Зміна типу БД та рушія
+
+Змінюй узгоджено `use_aurora`, `engine`, `engine_version`, `parameter_group_family`
+та `instance_class`. Підтримувані комбінації сімейств:
+
+| Тип БД | use_aurora | engine | parameter_group_family | engine_version |
+| --- | --- | --- | --- | --- |
+| RDS PostgreSQL | false | postgres | postgres16 | 16 або доступна повна мінорна версія |
+| Aurora PostgreSQL | true | postgres | aurora-postgresql16 | 16.13 |
+| RDS MySQL | false | mysql | mysql8.0 | 8.0 або доступна повна мінорна версія |
+| Aurora MySQL | true | mysql | aurora-mysql8.0 | Повна версія AWS виду 8.0.mysql_aurora.3.x.y |
+
+Для RDS у прикладі використано `db.t3.micro`, для Aurora - `db.t4g.medium`.
+Доступність конкретної версії й класу потрібно перевірити в обраному регіоні.
+Для MySQL також узгодь `db_parameters`: параметри PostgreSQL до нього не застосовуються.
 Перемикання RDS/Aurora замінює базу й не переносить дані.
 Базові параметри PostgreSQL: max_connections=100, log_statement=ddl, work_mem=4096 КБ.
 Для MySQL: max_connections=100, slow_query_log=1.
@@ -227,24 +245,6 @@ parameter_group_family=aurora-postgresql16 та instance_class=db.t4g.medium.
 master_user_secret_arn, writer_identifier, ecr_repository_url, eks_cluster_name,
 eks_cluster_endpoint, eks_security_group_id, private_subnet_ids, public_subnet_ids.
 
-## Перевірка плану без розгортання
-
-AWS-план перевірено в тимчасовому каталозі з копією поточного локального state
-і локальним backend. Основний state та його backend не мігрувалися.
-
-| Конфігурація | Створення | Зміни | Видалення |
-| --- | --- | --- | --- |
-| Bootstrap S3 / DynamoDB | 5 | 0 | 0 |
-| AWS-етап, enable_ci_cd=false | 18 | 4 | 0 |
-| Об'єднаний план, enable_ci_cd=true | 26 | 4 | 0 |
-| Окремий приклад RDS у готовій VPC | 4 | 0 | 0 |
-
-Чотири зміни - лише теги існуючих підмереж для виявлення EKS.
-Усі вже створені ресурси БД залишаються без змін; додається окреме правило доступу від EKS.
-Об'єднаний план CI/CD побудовано з refresh=false, оскільки новий кластер ще відсутній.
-Перевірено validate, Helm lint і рендеринг чартів Jenkins, Argo CD та застосунків.
-Встановлення CI/CD, збірку образу й SQL-з'єднання з EKS ще не виконували.
-
 ## Видалення
 
 EKS, NAT, вузли, база й інші ресурси створюють витрати після apply.
@@ -252,6 +252,7 @@ EKS, NAT, вузли, база й інші ресурси створюють в�
 застосуй конфігурацію з enable_ci_cd=false. Перевір видалення LoadBalancer,
 PVC/PV та пов'язаних EBS-томів, створених Kubernetes, до видалення кластера.
 Потім виконай destroy AWS-частини з відповідним файлом БД.
+ECR має `force_delete=true`: destroy видаляє репозиторій разом з образами після збірок Jenkins.
 
 Бакет і таблицю видаляй останніми. Перед цим зміни основний backend на local
 і виконай `terraform init -migrate-state`, щоб повернути state локально.
