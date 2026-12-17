@@ -22,7 +22,7 @@ module "rds" {
   vpc_id                     = var.vpc_id
   subnet_ids                 = var.subnet_ids
   use_aurora                 = var.use_aurora
-  engine                     = "postgres"
+  engine                     = var.engine
   engine_version             = var.engine_version
   parameter_group_family     = var.parameter_group_family
   instance_class             = var.instance_class
@@ -52,13 +52,19 @@ variable "subnet_ids" {
 }
 
 variable "use_aurora" {
-  description = "false for RDS PostgreSQL; true for Aurora PostgreSQL."
+  description = "false for RDS; true for Aurora."
   type        = bool
   default     = false
 }
 
+variable "engine" {
+  description = "Database engine: postgres or mysql."
+  type        = string
+  default     = "postgres"
+}
+
 variable "engine_version" {
-  description = "PostgreSQL version."
+  description = "Version of the selected engine."
   type        = string
   default     = "16"
 }

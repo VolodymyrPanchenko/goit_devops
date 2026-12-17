@@ -4,11 +4,12 @@ vpc_id     = "vpc-replace-with-existing-id"
 subnet_ids = ["subnet-replace-private-a", "subnet-replace-private-b"]
 
 use_aurora             = false
+engine                 = "postgres"
 engine_version         = "16"
 parameter_group_family = "postgres16"
 instance_class         = "db.t3.micro"
 
-# For Aurora change the four settings above together:
+# For Aurora PostgreSQL change the settings above together:
 # use_aurora             = true
 # engine_version         = "16.13"
 # parameter_group_family = "aurora-postgresql16"
