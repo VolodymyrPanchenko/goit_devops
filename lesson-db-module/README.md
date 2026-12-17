@@ -156,7 +156,11 @@ terraform destroy
 ```
 
 За замовчуванням `skip_final_snapshot=true`: фінальний знімок не зберігається.
-Для збереження даних заздалегідь установи false та задай `final_snapshot_identifier`.
+Для збереження даних додай у блок `module "rds"` файлу
+`examples/database-only/main.tf` параметри `skip_final_snapshot = false`
+і `final_snapshot_identifier` з унікальним ім'ям знімка та виконай
+`terraform apply` **до видалення**. Саме додавання цих значень у `terraform.tfvars`
+прикладу не працює: відповідні змінні в ньому не оголошено.
 State і локальні `.tfvars` не слід зберігати в Git.
 
 ## Вихідні значення
