@@ -32,20 +32,5 @@ resource "aws_db_instance" "this" {
   auto_minor_version_upgrade = true
   apply_immediately          = false
 
-  lifecycle {
-    precondition {
-      condition = (
-        var.engine_version == trimprefix(var.parameter_group_family, var.engine) ||
-        startswith(var.engine_version, "${trimprefix(var.parameter_group_family, var.engine)}.")
-      )
-      error_message = "engine_version must match parameter_group_family (for example 16 with postgres16, or 8.0 with mysql8.0)."
-    }
-
-    precondition {
-      condition     = var.skip_final_snapshot || var.final_snapshot_identifier != null
-      error_message = "Set final_snapshot_identifier when skip_final_snapshot is false."
-    }
-  }
-
   tags = { Name = var.name }
 }

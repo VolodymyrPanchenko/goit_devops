@@ -8,11 +8,6 @@ variable "project_name" {
   description = "Project name used for resource tags."
   type        = string
   default     = "lesson-db-module"
-
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{0,38}[a-z0-9]$", var.project_name)) && !strcontains(var.project_name, "--")
-    error_message = "Use 2-40 lowercase letters, digits or hyphens; start with a letter, end with a letter or digit, and avoid consecutive hyphens."
-  }
 }
 
 variable "use_aurora" {

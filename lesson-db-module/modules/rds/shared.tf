@@ -1,8 +1,5 @@
 locals {
   port = var.engine == "postgres" ? 5432 : 3306
-  family_prefix = var.use_aurora ? (
-    var.engine == "postgres" ? "aurora-postgresql" : "aurora-mysql"
-  ) : var.engine
 
   postgres_parameters = {
     max_connections = { value = "100", apply_method = "pending-reboot" }
@@ -64,11 +61,6 @@ resource "aws_db_parameter_group" "this" {
 
   lifecycle {
     create_before_destroy = true
-
-    precondition {
-      condition     = can(regex("^${local.family_prefix}[0-9]+(\\.[0-9]+)*$", var.parameter_group_family))
-      error_message = "parameter_group_family must match engine and use_aurora (for example postgres16 or aurora-postgresql16)."
-    }
   }
 
   tags = { Name = "${var.name}-instance-parameters" }

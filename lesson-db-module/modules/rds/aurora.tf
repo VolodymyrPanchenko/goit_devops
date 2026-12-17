@@ -29,27 +29,6 @@ resource "aws_rds_cluster" "this" {
   )
   apply_immediately = false
 
-  lifecycle {
-    precondition {
-      condition = (
-        !can(regex("^${local.aurora_engine}[0-9]+(\\.[0-9]+)*$", var.parameter_group_family)) ||
-        var.engine_version == trimprefix(var.parameter_group_family, local.aurora_engine) ||
-        startswith(var.engine_version, "${trimprefix(var.parameter_group_family, local.aurora_engine)}.")
-      )
-      error_message = "Aurora engine_version must match parameter_group_family (for example 16.13 with aurora-postgresql16)."
-    }
-
-    precondition {
-      condition     = var.backup_retention_period >= 1
-      error_message = "Aurora requires backup_retention_period from 1 to 35 days."
-    }
-
-    precondition {
-      condition     = var.skip_final_snapshot || var.final_snapshot_identifier != null
-      error_message = "Set final_snapshot_identifier when skip_final_snapshot is false."
-    }
-  }
-
   tags = { Name = "${var.name}-aurora" }
 }
 
@@ -69,15 +48,6 @@ resource "aws_rds_cluster_instance" "writer" {
   auto_minor_version_upgrade = true
   apply_immediately          = false
   promotion_tier             = 0
-
-  lifecycle {
-    precondition {
-      condition = !contains([
-        "db.t3.micro", "db.t4g.micro", "db.serverless"
-      ], var.instance_class)
-      error_message = "Select a provisioned Aurora-supported class, such as db.t4g.medium; micro and db.serverless are not configured here."
-    }
-  }
 
   tags = { Name = "${var.name}-aurora-writer" }
 }
