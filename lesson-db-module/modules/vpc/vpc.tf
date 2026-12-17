@@ -2,6 +2,9 @@ locals {
   subnet_cidrs = {
     for index, zone in var.availability_zones : zone => cidrsubnet(var.cidr_block, 8, index)
   }
+  public_subnet_cidrs = {
+    for index, zone in var.availability_zones : zone => cidrsubnet(var.cidr_block, 8, index + length(var.availability_zones))
+  }
 }
 
 resource "aws_vpc" "this" {
@@ -23,16 +26,19 @@ resource "aws_subnet" "private" {
   tags = { Name = "${var.name}-private-${each.key}" }
 }
 
-# No internet or NAT gateway: the database network only needs local VPC routing.
-resource "aws_route_table" "private" {
+resource "aws_internet_gateway" "this" {
   vpc_id = aws_vpc.this.id
 
-  tags = { Name = "${var.name}-private" }
+  tags = { Name = "${var.name}-igw" }
 }
 
-resource "aws_route_table_association" "private" {
-  for_each = aws_subnet.private
+resource "aws_subnet" "public" {
+  for_each = local.public_subnet_cidrs
 
-  subnet_id      = each.value.id
-  route_table_id = aws_route_table.private.id
+  vpc_id                  = aws_vpc.this.id
+  cidr_block              = each.value
+  availability_zone       = each.key
+  map_public_ip_on_launch = true
+
+  tags = { Name = "${var.name}-public-${each.key}" }
 }

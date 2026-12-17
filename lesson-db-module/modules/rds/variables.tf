@@ -23,6 +23,11 @@ variable "engine" {
   description = "Base engine: postgres or mysql, including when using Aurora."
   type        = string
   default     = "postgres"
+
+  validation {
+    condition     = contains(["postgres", "mysql"], var.engine)
+    error_message = "engine must be postgres or mysql."
+  }
 }
 
 variable "parameter_group_family" {

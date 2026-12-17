@@ -20,7 +20,12 @@ lesson-db-module/
 ├── terraform.tfvars.example # Приклад RDS
 ├── aurora.tfvars.example    # Приклад Aurora
 └── modules/
-    ├── vpc/                 # VPC і дві приватні підмережі
+    ├── vpc/
+    │   ├── vpc.tf           # VPC, підмережі й Internet Gateway
+    │   ├── routes.tf        # Приватна та публічна маршрутизація
+    │   ├── variables.tf
+    │   ├── outputs.tf
+    │   └── versions.tf
     └── rds/
         ├── rds.tf           # Звичайна RDS
         ├── aurora.tf        # Aurora Cluster і writer
@@ -32,7 +37,8 @@ lesson-db-module/
 
 Потрібні Terraform >= 1.5 і < 2.0 та налаштовані облікові дані AWS.
 Приклади використовують регіон `us-west-2`. Провайдер зафіксовано lock-файлом;
-поточна версія AWS provider - 6.74.0.
+поточна версія AWS provider - 6.74.0. Lock-файл містить контрольні суми
+для Windows AMD64, Linux AMD64/ARM64 і macOS AMD64/ARM64.
 
 ## Приклад використання
 
@@ -75,6 +81,7 @@ instance_class         = "db.t4g.medium"
 
 Доступність версії та класу залежить від регіону. Для Aurora потрібен підтримуваний
 клас, наприклад `db.t4g.medium`; `db.t3.micro` з прикладу RDS не підходить.
+Для `engine` залишено просту перевірку: дозволені лише `postgres` і `mysql`.
 
 ## Змінні
 
@@ -150,7 +157,12 @@ terraform apply '-var-file=aurora.tfvars.example'
 
 ## Мережа та облікові дані
 
-Модуль VPC створює дві приватні підмережі без Internet Gateway і NAT Gateway.
+Модуль VPC створює дві приватні та дві публічні підмережі, Internet Gateway
+і окремі таблиці маршрутизації. За замовчуванням приватні підмережі мають CIDR
+`10.20.0.0/24` і `10.20.1.0/24`, публічні - `10.20.2.0/24` і `10.20.3.0/24`.
+Лише публічна таблиця має маршрут `0.0.0.0/0` через Internet Gateway.
+NAT Gateway не створюється. База залишається в приватних підмережах із
+`publicly_accessible=false`; додавання публічної частини мережі не відкриває доступ до БД.
 Security Group дозволяє доступ лише від груп із `allowed_security_group_ids`:
 порт 5432 для PostgreSQL або 3306 для MySQL. Порожній список закриває вхідний доступ.
 Для SQL-підключення потрібен клієнт усередині VPC або окремо налаштований шлях до неї.
@@ -163,7 +175,7 @@ State зберігається локально. Локальні `.tfvars`, sta
 
 ## Вихідні значення
 
-Спільні: `vpc_id`, `private_subnet_ids`, `db_subnet_group_name`, `db_security_group_id`,
+Спільні: `vpc_id`, `private_subnet_ids`, `public_subnet_ids`, `db_subnet_group_name`, `db_security_group_id`,
 `db_parameter_group_name`, `cluster_parameter_group_name` (null для RDS).
 
 Підключення: `db_identifier`, `db_address`, `db_endpoint`, `db_port`, `db_name`,

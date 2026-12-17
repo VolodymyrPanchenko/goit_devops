@@ -4,7 +4,7 @@ variable "name" {
 }
 
 variable "cidr_block" {
-  description = "IPv4 VPC CIDR, /16 through /20; private subnets use eight additional prefix bits."
+  description = "IPv4 VPC CIDR, /16 through /20; public and private subnets use eight additional prefix bits."
   type        = string
   default     = "10.20.0.0/16"
 }

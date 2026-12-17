@@ -8,13 +8,18 @@ output "private_subnet_ids" {
   value       = module.vpc.private_subnet_ids
 }
 
+output "public_subnet_ids" {
+  description = "Public subnets with an internet gateway route."
+  value       = module.vpc.public_subnet_ids
+}
+
 output "db_subnet_group_name" {
-  description = "Subnet group for the future database."
+  description = "Subnet group for the database."
   value       = module.rds.db_subnet_group_name
 }
 
 output "db_security_group_id" {
-  description = "Security group for the future database."
+  description = "Security group for the database."
   value       = module.rds.security_group_id
 }
 
