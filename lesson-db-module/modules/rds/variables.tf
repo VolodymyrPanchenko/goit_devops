@@ -37,9 +37,9 @@ variable "parameter_group_family" {
 }
 
 variable "allowed_security_group_ids" {
-  description = "Client security group IDs in vpc_id. Empty denies all inbound connections."
-  type        = set(string)
-  default     = []
+  description = "Map of client names to security group IDs in vpc_id. Keys must be known at plan time."
+  type        = map(string)
+  default     = {}
 }
 
 variable "db_parameters" {

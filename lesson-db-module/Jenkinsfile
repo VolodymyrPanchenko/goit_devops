@@ -1,0 +1,109 @@
+pipeline {
+    agent { label 'kaniko-git' }
+
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    environment {
+        ECR_REPOSITORY = "${params.ECR_REPOSITORY}"
+        GITOPS_REPO_URL = 'https://github.com/VolodymyrPanchenko/goit_devops.git'
+        GITOPS_BRANCH = 'lesson-db-module'
+        GITOPS_VALUES_PATH = 'lesson-db-module/charts/django-app/values.yaml'
+    }
+
+    stages {
+        stage('Checkout source') {
+            steps {
+                container('git') {
+                    dir('source') {
+                        deleteDir()
+                        script {
+                            def source = checkout(scm)
+                            env.IMAGE_TAG = "${source.GIT_COMMIT.take(12)}-${env.BUILD_NUMBER}"
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Build and push to ECR') {
+            steps {
+                container(name: 'kaniko', shell: '/busybox/sh') {
+                    sh '''#!/busybox/sh
+set -eu
+/kaniko/executor \
+    --context "$WORKSPACE/source/lesson-db-module/django" \
+    --dockerfile "$WORKSPACE/source/lesson-db-module/django/Dockerfile" \
+    --destination "$ECR_REPOSITORY:$IMAGE_TAG" \
+    --cache=false
+'''
+                }
+            }
+        }
+
+        stage('Update GitOps branch') {
+            steps {
+                container('git') {
+                    dir('gitops') {
+                        deleteDir()
+                        withCredentials([usernamePassword(
+                            credentialsId: 'github-gitops',
+                            usernameVariable: 'GIT_USERNAME',
+                            passwordVariable: 'GIT_TOKEN'
+                        )]) {
+                            sh '''#!/bin/sh
+set -eu
+set +x
+umask 077
+export GIT_TERMINAL_PROMPT=0
+export GIT_ASKPASS="$WORKSPACE/.git-askpass-$BUILD_NUMBER.sh"
+trap 'rm -f "$GIT_ASKPASS"' EXIT
+cat > "$GIT_ASKPASS" <<'ASKPASS'
+#!/bin/sh
+case "$1" in
+    *Username*) printf '%s\n' "$GIT_USERNAME" ;;
+    *Password*) printf '%s\n' "$GIT_TOKEN" ;;
+    *) exit 1 ;;
+esac
+ASKPASS
+chmod 700 "$GIT_ASKPASS"
+
+git -c credential.helper= clone --branch "$GITOPS_BRANCH" --single-branch "$GITOPS_REPO_URL" .
+test -f "$GITOPS_VALUES_PATH"
+
+# Change only the tag directly under the top-level image mapping.
+# A missing or duplicate image.tag must fail instead of committing a bad update.
+awk '
+    /^image:[[:space:]]*$/ { in_image = 1; print; next }
+    in_image && /^[^[:space:]#]/ { in_image = 0 }
+    in_image && /^  tag:[[:space:]]*/ {
+        printf "  tag: \\"%s\\"\\n", ENVIRON["IMAGE_TAG"]
+        changed++
+        next
+    }
+    { print }
+    END { if (changed != 1) exit 1 }
+' "$GITOPS_VALUES_PATH" > "$GITOPS_VALUES_PATH.tmp"
+mv "$GITOPS_VALUES_PATH.tmp" "$GITOPS_VALUES_PATH"
+
+if git diff --quiet -- "$GITOPS_VALUES_PATH"; then
+    echo 'image.tag already matches; no commit needed.'
+    exit 0
+fi
+
+git config user.name 'Jenkins'
+git config user.email 'jenkins@users.noreply.github.com'
+git add -- "$GITOPS_VALUES_PATH"
+git commit -m "Update Django image to $IMAGE_TAG"
+git -c credential.helper= push origin "HEAD:$GITOPS_BRANCH"
+'''
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

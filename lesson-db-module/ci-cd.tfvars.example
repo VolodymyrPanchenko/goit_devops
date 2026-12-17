@@ -1,0 +1,2 @@
+# Use only after the EKS API is available.
+enable_ci_cd = true

@@ -33,5 +33,5 @@ skip_final_snapshot = true
 # instance_class         = "db.t4g.medium"
 # See aurora.tfvars.example for a ready-to-use plan override.
 
-# No inbound connections until a client security group in this VPC is provided.
+# Additional clients in this VPC. Access from EKS is added by the root configuration.
 allowed_security_group_ids = []

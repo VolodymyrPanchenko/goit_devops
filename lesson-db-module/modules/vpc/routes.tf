@@ -1,4 +1,4 @@
-# Private subnets retain only local VPC routing; no route to the internet gateway.
+# EKS nodes use NAT for outbound access; private subnets have no direct IGW route.
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.this.id
 
@@ -10,6 +10,12 @@ resource "aws_route_table_association" "private" {
 
   subnet_id      = each.value.id
   route_table_id = aws_route_table.private.id
+}
+
+resource "aws_route" "private_nat" {
+  route_table_id         = aws_route_table.private.id
+  destination_cidr_block = "0.0.0.0/0"
+  nat_gateway_id         = aws_nat_gateway.this.id
 }
 
 resource "aws_route_table" "public" {

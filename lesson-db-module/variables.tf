@@ -41,7 +41,7 @@ variable "parameter_group_family" {
 }
 
 variable "allowed_security_group_ids" {
-  description = "Security group IDs in the same VPC allowed to connect to the database port. Empty means no inbound access."
+  description = "Additional known client security group IDs in the same VPC. EKS access is added automatically."
   type        = set(string)
   default     = []
 }
@@ -122,4 +122,16 @@ variable "final_snapshot_identifier" {
   description = "Unique final snapshot name if skip_final_snapshot is false."
   type        = string
   default     = null
+}
+
+variable "eks_version" {
+  description = "Kubernetes version for the new EKS cluster."
+  type        = string
+  default     = "1.37"
+}
+
+variable "enable_ci_cd" {
+  description = "Install Jenkins and Argo CD after the EKS cluster is available. Keep false for the initial AWS infrastructure plan."
+  type        = bool
+  default     = false
 }

@@ -1,0 +1,71 @@
+# Argo CD supplies the ECR URL and RDS endpoint from Terraform outputs.
+replicaCount: 2
+image:
+  repository: example.dkr.ecr.us-west-2.amazonaws.com/lesson-db-module-ecr
+  pullPolicy: IfNotPresent
+  tag: '1.1'
+imagePullSecrets: []
+nameOverride: ''
+fullnameOverride: ''
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ''
+podAnnotations: {}
+podLabels: {}
+podSecurityContext: {}
+securityContext: {}
+service:
+  type: LoadBalancer
+  port: 80
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+livenessProbe:
+  httpGet:
+    path: /admin/login/
+    port: http
+    httpHeaders:
+    - name: Host
+      value: localhost
+readinessProbe:
+  httpGet:
+    path: /admin/login/
+    port: http
+    httpHeaders:
+    - name: Host
+      value: localhost
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+volumes: []
+volumeMounts: []
+nodeSelector: {}
+tolerations: []
+affinity: {}
+containerPort: 8000
+config:
+  POSTGRES_HOST: replace-with-private-db-endpoint
+  POSTGRES_PORT: '5432'
+  POSTGRES_DB: appdb
+  POSTGRES_USER: dbadmin
+  ALLOWED_HOSTS: '*'
+postgresSecret:
+  name: django-db
+  passwordKey: password
+startupProbe:
+  httpGet:
+    path: /admin/login/
+    port: http
+    httpHeaders:
+    - name: Host
+      value: localhost
+  failureThreshold: 30
+  periodSeconds: 5

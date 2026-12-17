@@ -1,0 +1,6 @@
+# Налаштування застосунків передаються з ../values.yaml через Terraform.
+applications: []
+repositories: []
+repoConfig:
+  insecure: 'false'
+  enableLfs: 'false'

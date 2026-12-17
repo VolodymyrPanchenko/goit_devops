@@ -8,4 +8,6 @@ crash.log
 crash.*.log
 .terraformrc
 terraform.rc
+backend.s3.hcl
+*.rendered.yaml
 # Commit .terraform.lock.hcl and terraform.tfvars.example.

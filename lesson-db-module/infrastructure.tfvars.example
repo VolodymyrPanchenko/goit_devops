@@ -1,0 +1,3 @@
+# Layer after aurora.tfvars.example; AWS infrastructure before Helm/Kubernetes resources.
+enable_ci_cd = false
+eks_version  = "1.37"

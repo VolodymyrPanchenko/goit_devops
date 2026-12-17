@@ -23,7 +23,10 @@ resource "aws_subnet" "private" {
   availability_zone       = each.key
   map_public_ip_on_launch = false
 
-  tags = { Name = "${var.name}-private-${each.key}" }
+  tags = {
+    Name                              = "${var.name}-private-${each.key}"
+    "kubernetes.io/role/internal-elb" = "1"
+  }
 }
 
 resource "aws_internet_gateway" "this" {
@@ -40,5 +43,23 @@ resource "aws_subnet" "public" {
   availability_zone       = each.key
   map_public_ip_on_launch = true
 
-  tags = { Name = "${var.name}-public-${each.key}" }
+  tags = {
+    Name                     = "${var.name}-public-${each.key}"
+    "kubernetes.io/role/elb" = "1"
+  }
+}
+
+resource "aws_eip" "nat" {
+  domain = "vpc"
+
+  tags = { Name = "${var.name}-nat" }
+}
+
+resource "aws_nat_gateway" "this" {
+  allocation_id = aws_eip.nat.id
+  subnet_id     = aws_subnet.public[var.availability_zones[0]].id
+
+  depends_on = [aws_internet_gateway.this]
+
+  tags = { Name = "${var.name}-nat" }
 }

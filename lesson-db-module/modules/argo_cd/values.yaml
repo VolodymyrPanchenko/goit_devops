@@ -1,0 +1,4 @@
+server:
+  service:
+    type: ClusterIP
+    servicePortHttps: 443

@@ -67,3 +67,28 @@ output "writer_identifier" {
   description = "Aurora writer instance identifier; null for ordinary RDS."
   value       = module.rds.writer_identifier
 }
+
+output "ecr_repository_url" {
+  description = "Repository for images built by Jenkins."
+  value       = module.ecr.repository_url
+}
+
+output "eks_cluster_name" {
+  value = module.eks.cluster_name
+}
+
+output "eks_cluster_endpoint" {
+  value = module.eks.cluster_endpoint
+}
+
+output "eks_security_group_id" {
+  value = module.eks.cluster_security_group_id
+}
+
+output "jenkins_port_forward_command" {
+  value = var.enable_ci_cd ? module.jenkins[0].port_forward_command : null
+}
+
+output "argo_cd_server_service" {
+  value = var.enable_ci_cd ? module.argo_cd[0].argo_cd_server_service : null
+}
