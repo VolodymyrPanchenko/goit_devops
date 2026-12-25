@@ -7,7 +7,7 @@ variable "aws_region" {
 variable "project_name" {
   description = "Project name used for resource tags."
   type        = string
-  default     = "lesson-db-module"
+  default     = "goit-final"
 }
 
 variable "use_aurora" {

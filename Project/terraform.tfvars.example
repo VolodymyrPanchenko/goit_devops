@@ -1,5 +1,5 @@
 aws_region   = "us-west-2"
-project_name = "lesson-db-module"
+project_name = "goit-final"
 
 vpc_cidr           = "10.20.0.0/16"
 availability_zones = ["us-west-2a", "us-west-2b"]
