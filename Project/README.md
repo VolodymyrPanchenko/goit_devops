@@ -1,180 +1,79 @@
-# Універсальний Terraform-модуль `rds`
+# Розгортання Django в Amazon EKS із CI/CD та моніторингом
 
-Модуль `modules/rds` розгортає звичайну RDS або Aurora залежно від `use_aurora`.
-Підтримує PostgreSQL і MySQL, автоматично створює мережеві групи та групи параметрів.
-Модуль можна повторно використовувати в різних проєктах, передаючи ID наявної VPC і підмереж.
+**Володимир Панченко · GoIT · DevOps CI/CD · 25 грудня 2026 року**
 
-- `use_aurora = false` - один інстанс RDS.
-- `use_aurora = true` - Aurora Cluster з одним writer-інстансом.
+[Гілка final-project](https://github.com/VolodymyrPanchenko/goit_devops/tree/final-project/Project) · [Розгортання та видалення](docs/infrastructure.md) · [Модуль бази даних](docs/rds.md)
 
-## Що створюється
+Під час перевірки Jenkins зібрав образ Django та опублікував його в Amazon ECR. Argo CD отримав новий тег із GitHub і оновив застосунок у Kubernetes. Обидві репліки пройшли перевірку готовності. Під навантаженням HPA збільшив кількість реплік із двох до шести.
 
-| Ресурс або налаштування | RDS | Aurora |
-| --- | --- | --- |
-| DB Subnet Group | Приватні підмережі БД | Приватні підмережі кластера |
-| Security Group | Доступ лише від зазначених клієнтів | Доступ лише від зазначених клієнтів |
-| DB Parameter Group | Для інстанса RDS | Для writer-інстанса |
-| DB Cluster Parameter Group | Не створюється | Окрема група параметрів кластера |
-| Інстанс БД | Один `aws_db_instance` | Один `aws_rds_cluster_instance` |
-| Кластер | Не створюється | Один `aws_rds_cluster` |
-| Базові параметри PostgreSQL | `max_connections=100`, `log_statement=ddl`, `work_mem=4096` КБ | Ті самі базові параметри в групі інстанса |
-| Базові параметри MySQL | `max_connections=100`, `slow_query_log=1` | Ті самі базові параметри в групі інстанса |
+## Архітектура
 
-Кластерна група Aurora за замовчуванням не перевизначає параметри рушія.
-Базові налаштування можна змінити через `db_parameters`, кластерні - через `cluster_parameters`.
-Значення параметрів потрібно добирати відповідно до навантаження й розміру інстанса.
-
-## Приклад використання
-
-Звичайна RDS PostgreSQL у наявній мережі:
-
-```hcl
-module "rds" {
-  source = "./modules/rds"
-
-  name                   = "example-db"
-  vpc_id                 = "vpc-replace-with-existing-id"
-  subnet_ids             = ["subnet-private-a", "subnet-private-b"]
-  use_aurora             = false
-  engine                 = "postgres"
-  engine_version         = "16"
-  parameter_group_family = "postgres16"
-  instance_class         = "db.t3.micro"
-
-  # Необов'язково: Security Group клієнта в цій самій VPC.
-  # allowed_security_group_ids = { app = "sg-client" }
-}
+```mermaid
+flowchart TD
+    Git[GitHub final-project] -->|Код| CI[Jenkins і Kaniko]
+    CI -->|Образ| ECR[Amazon ECR]
+    CI -->|Новий тег у values.yaml| Git
+    Git -->|Helm-чарт| CD[Argo CD]
+    subgraph EKS[Amazon EKS]
+        CI
+        CD
+        CD -->|Синхронізація| App[Django]
+        MS[Metrics Server] --> HPA[HPA]
+        HPA -->|Кількість реплік| App
+        K[Метрики вузлів і Pod] --> P[Prometheus]
+        P --> G[Grafana]
+    end
+    ECR -->|Завантаження образу| App
+    App --> DB[(RDS PostgreSQL)]
+    SM[Secrets Manager] -->|Скрипт синхронізації| S[Kubernetes Secret]
+    S --> App
 ```
 
-Заміни ID мережі й підмереж на свої. Для Aurora PostgreSQL зміни ці значення:
+| Компонент | Конфігурація під час перевірки |
+|---|---|
+| Terraform | Окремий локальний стан для bootstrap. Основний стан у S3 із шифруванням, версіонуванням і блокуванням через DynamoDB |
+| VPC | us-west-2, дві зони доступності, дві публічні та дві приватні підмережі, один NAT Gateway |
+| EKS | Kubernetes 1.37, два вузли t3.medium у приватних підмережах, EBS CSI для сховища Jenkins |
+| Безпека | IAM-ролі для сервісних облікових записів Jenkins Agent та EBS CSI. RDS приймає підключення від групи безпеки EKS на порту 5432 |
+| База даних | Приватний екземпляр RDS PostgreSQL 16, db.t3.micro, 20 GiB gp3, база appdb. Усі 18 міграцій Django виконано успішно |
+| Доступ | Django, Jenkins, Argo CD та Grafana доступні через port-forward. Для Django використано ClusterIP |
 
-```hcl
-use_aurora             = true
-engine_version         = "16.13"
-parameter_group_family = "aurora-postgresql16"
-instance_class         = "db.t4g.medium"
-```
+## Результати перевірки
 
-`engine` залишається `postgres`. Підмережі мають належати зазначеній VPC
-та охоплювати щонайменше дві різні зони доступності.
+### 1. Jenkins та Amazon ECR
 
-## Усі змінні модуля
+Збірка `django-ci #2` завершилася зі статусом **SUCCESS**. Kaniko опублікував образ із тегом `11641d03b37e-2`. Jenkins оновив `image.tag` у [коміті 8a982a9](https://github.com/VolodymyrPanchenko/goit_devops/commit/8a982a90858bf275655f2ae07d8b370f50013f57).
 
-Таблиця відповідає `modules/rds/variables.tf`.
+![Завершення збірки та запис нового тегу до GitHub](docs/screenshots/01-jenkins-success.jpg)
 
-| Змінна | Тип | За замовчуванням | Пояснення |
-| --- | --- | --- | --- |
-| `name` | string | Обов'язкова | Унікальний префікс імен БД та її груп, наприклад `example-db` |
-| `vpc_id` | string | Обов'язкова | ID наявної VPC, у якій створюється Security Group БД |
-| `subnet_ids` | list(string) | Обов'язкова | ID приватних підмереж цієї VPC щонайменше у двох різних зонах |
-| `use_aurora` | bool | false | false: RDS; true: Aurora з одним writer |
-| `engine` | string | postgres | Рушій: postgres або mysql; інші значення відхиляються |
-| `parameter_group_family` | string | postgres16 | Сімейство, що відповідає рушію, версії та режиму RDS/Aurora |
-| `allowed_security_group_ids` | map(string) | {} | Мапа клієнтів `{ app = "sg-..." }`; ключі мають бути відомі під час plan |
-| `db_parameters` | map(object) | {} | Перевизначення базових параметрів інстанса |
-| `cluster_parameters` | map(object) | {} | Параметри кластера Aurora; не використовуються звичайною RDS |
-| `engine_version` | string | 16 | Версія рушія; RDS допускає префікс, для Aurora вкажи повну доступну версію |
-| `instance_class` | string | db.t3.micro | Клас RDS або writer Aurora; приклад Aurora використовує db.t4g.medium |
-| `allocated_storage` | number | 20 | Зашифрований gp3 диск RDS у ГіБ; Aurora керує сховищем самостійно |
-| `db_name` | string | appdb | Ім'я початкової бази даних |
-| `username` | string | dbadmin | Головний користувач; пароль генерує RDS і зберігає в Secrets Manager |
-| `multi_az` | bool | false | Резервний інстанс звичайної RDS в іншій зоні; не додає репліки Aurora |
-| `backup_retention_period` | number | 1 | Строк зберігання резервних копій: RDS 0-35, Aurora 1-35 днів |
-| `deletion_protection` | bool | false | Захист від видалення; для видалення потрібно спочатку вимкнути й застосувати зміну |
-| `skip_final_snapshot` | bool | true | Пропустити фінальний знімок під час видалення навчальної БД |
-| `final_snapshot_identifier` | string або null | null | Унікальне ім'я фінального знімка; потрібне за skip_final_snapshot=false |
+### 2. Автоматичне розгортання через Argo CD
 
-Елементи `db_parameters` і `cluster_parameters` мають тип
-`object({ value = string, apply_method = optional(string, "pending-reboot") })`.
-Наприклад:
+Argo CD синхронізував ту саму ревізію `8a982a9`. Статуси **Synced** і **Healthy** та дві готові репліки підтверджують успішне оновлення.
 
-```hcl
-db_parameters = {
-  max_connections = {
-    value        = "150"
-    apply_method = "pending-reboot"
-  }
-}
-```
+![Дерево ресурсів Django в Argo CD](docs/screenshots/02-argocd-healthy.jpg)
 
-`apply_method` приймає immediate або pending-reboot. Статичні параметри потребують pending-reboot.
-Порожня `allowed_security_group_ids` закриває вхідний доступ.
-Порт визначається рушієм: PostgreSQL 5432, MySQL 3306.
+### 3. Prometheus і Grafana
 
-## Як змінити тип БД, рушій, версію та клас
+На панелі **Kubernetes / Compute Resources / Cluster** видно використання CPU й пам’яті за просторами імен. На момент знімка кластер використовував 6,45% CPU та 50,6% пам’яті.
 
-Змінюй узгоджено `use_aurora`, `engine`, `engine_version`, `parameter_group_family`
-та `instance_class`:
+![Використання ресурсів кластера за годину](docs/screenshots/03-grafana-cluster.jpg)
 
-| Варіант | use_aurora | engine | parameter_group_family | engine_version | Приклад класу |
-| --- | --- | --- | --- | --- | --- |
-| RDS PostgreSQL | false | postgres | postgres16 | 16 або доступна повна мінорна версія | db.t3.micro |
-| Aurora PostgreSQL | true | postgres | aurora-postgresql16 | 16.13 | db.t4g.medium |
-| RDS MySQL | false | mysql | mysql8.0 | 8.0 або доступна повна мінорна версія | db.t3.micro |
-| Aurora MySQL | true | mysql | aurora-mysql8.0 | Повна версія AWS виду 8.0.mysql_aurora.3.x.y | db.t4g.medium |
+### 4. Горизонтальне масштабування
 
-Доступність конкретної версії й класу залежить від регіону.
-У разі зміни рушія узгодь і власні `db_parameters`: параметри PostgreSQL не застосовуються до MySQL.
-Перемикання RDS/Aurora замінює ресурси БД і **не переносить дані**.
-Перед apply завжди переглядай plan.
+Генератор BusyBox надсилав HTTP-запити до `/admin/login/`. За цільового завантаження CPU 70% кількість реплік змінювалася так:
 
-## Запуск і видалення лише БД
+| CPU відносно запиту | 7% | 93% | 315% | 222% | 130% |
+|---|---:|---:|---:|---:|---:|
+| Репліки за даними HPA | 2 | 2 | 3 | 6 | 6 |
 
-Самостійний сценарій розташований у `examples/database-only`.
-Він використовує наявну VPC й окремий локальний state та не створює EKS або CI/CD.
-Потрібні Terraform >= 1.5, AWS CLI та налаштовані облікові дані AWS.
+Відсоток обчислюється відносно запиту CPU контейнера (100m), тому може перевищувати 100%. HPA досяг встановленої межі в шість реплік.
 
-Із кореня `lesson-db-module`:
+![Зростання кількості реплік із двох до шести](docs/screenshots/04-hpa.webp)
 
-```powershell
-cd examples/database-only
-Copy-Item terraform.tfvars.example terraform.tfvars
-```
+## Як відтворити
 
-У `terraform.tfvars` задай справжні `vpc_id` і `subnet_ids`, унікальне ім'я БД
-та параметри потрібного режиму. Не перезаписуй наявний файл своїх налаштувань.
+Команди для PowerShell, налаштування Jenkins, перевірка метрик і порядок видалення ресурсів наведені в [інструкції](docs/infrastructure.md). Збірка запускається вручну, подальша синхронізація автоматична.
 
-```powershell
-terraform init
-terraform fmt -check -recursive
-terraform validate
-terraform plan
-terraform apply
-terraform output
-```
+Для локального запуску з каталогу `Project` виконайте `docker compose -f django/docker-compose.yaml up -d --build`. Після міграцій відкрийте [сторінку входу Django](http://localhost:8000/admin/login/). Зупинка — `docker compose -f django/docker-compose.yaml down`.
 
-Для RDS за порожнього state і без клієнтських правил очікується 4 ресурси до створення,
-для Aurora - 6. Після успішного запуску повторний `terraform plan` має показувати `No changes`.
-База приватна: для SQL-підключення потрібен клієнт із доступом до VPC
-та дозволена Security Group. Докладніше - [інструкція окремого запуску](examples/database-only/README.md).
-
-**RDS/Aurora та Secrets Manager оплачуються після запуску.** Після перевірки видали навчальні ресурси
-з того самого каталогу й з тими самими налаштуваннями:
-
-```powershell
-terraform destroy
-```
-
-За замовчуванням `skip_final_snapshot=true`: фінальний знімок не зберігається.
-Для збереження даних додай у блок `module "rds"` файлу
-`examples/database-only/main.tf` параметри `skip_final_snapshot = false`
-і `final_snapshot_identifier` з унікальним ім'ям знімка та виконай
-`terraform apply` **до видалення**. Саме додавання цих значень у `terraform.tfvars`
-прикладу не працює: відповідні змінні в ньому не оголошено.
-State і локальні `.tfvars` не слід зберігати в Git.
-
-## Вихідні значення
-
-Модуль повертає `db_identifier`, `address`, `endpoint`, `port`, `db_name`,
-`master_user_secret_arn`, `writer_identifier`, `db_subnet_group_name`,
-`security_group_id`, `db_parameter_group_name`, `cluster_parameter_group_name`.
-У режимі Aurora адреса відповідає writer endpoint кластера; `writer_identifier`
-і кластерна група параметрів дорівнюють null у режимі звичайної RDS.
-Пароль не виводиться; `master_user_secret_arn` містить лише ARN секрету.
-
-## Решта проєкту
-
-Модулі VPC, ECR, EKS, Jenkins, Argo CD, bootstrap S3/DynamoDB і Helm-чарт Django
-збережено як основу для наступних завдань та фінального проєкту.
-Коренева конфігурація призначена для повної інфраструктури; її запуск описано окремо
-в [docs/infrastructure.md](docs/infrastructure.md).
+**Межі навчального середовища.** У Django ввімкнено DEBUG, використано сервер розробки, тестовий резервний SECRET_KEY та широке значення ALLOWED_HOSTS. Не відкривайте застосунок для загального доступу. Публічний endpoint API EKS не обмежено за CIDR. Для тривалого використання слід обмежити доступ, оновити залежності й налаштувати ротацію секретів.

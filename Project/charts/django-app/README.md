@@ -1,9 +1,8 @@
 # Helm-чарт Django
 
-Чарт перенесено з lesson-8-9. У цьому проєкті Jenkins змінює image.tag у
-`lesson-db-module/charts/django-app/values.yaml` гілки `lesson-db-module`,
-а Argo CD відстежує цю саму гілку та шлях.
+Jenkins оновлює `image.tag` у `Project/charts/django-app/values.yaml` гілки `final-project`.
+Argo CD передає фактичну адресу ECR замість прикладу в `image.repository`, а також параметри RDS.
+Пароль надходить із Secret `default/django-db`, ключ `password`.
 
-URL ECR та параметри RDS/Aurora передаються з Terraform через Application.
-Пароль читається з Kubernetes Secret `django-db`, ключ `password`.
-Порядок створення Secret і запуску CI/CD описано в кореневому README.
+Сервіс типу ClusterIP доступний через `kubectl -n default port-forward svc/django-app 8000:80`.
+Відкрийте http://localhost:8000/admin/login/. [Інструкція](../../docs/infrastructure.md).

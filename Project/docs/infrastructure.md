@@ -1,74 +1,22 @@
-# DevOps AWS: проєкт 8-9 і модуль БД
+# Розгортання та перевірка в AWS
 
-Проєкт містить модулі інфраструктури AWS, CI/CD та RDS / Aurora.
-Використовується одна VPC: EKS і БД розміщуються у приватних підмережах,
-а NAT Gateway забезпечує вихід вузлів EKS до інтернету.
+Команди розраховані на PowerShell і виконуються з каталогу `Project`. Потрібні Terraform 1.x від 1.5, AWS CLI, kubectl, Helm, Git та доступ до AWS. Для локального запуску потрібен Docker Compose. Усі AWS-ресурси створюються в us-west-2. Робота EKS, EC2, RDS, NAT Gateway та інших ресурсів оплачується.
 
-**Потрібна лише окрема БД?** Дивись [покрокову інструкцію](../examples/database-only/README.md).
-Приклад має власний локальний state і не розгортає EKS, Jenkins або Argo CD.
+**Для нового розгортання** пройдіть кроки 1–4. Для вже розгорнутого середовища з налаштованим backend переходьте до перевірок. Не створюйте другий локальний стан bootstrap для наявного бакета.
 
-## Структура
+## 1. Сховище стану
 
-```text
-lesson-db-module/
-├── backend.tf               # S3 backend: новий ключ state
-├── backend.s3.hcl.example    # Приклад імен бакета та таблиці
-├── main.tf                  # VPC, ECR, EKS, RDS, Jenkins, Argo CD
-├── providers.tf             # AWS, Helm і Kubernetes providers
-├── versions.tf              # Єдині вимоги до версій providers
-├── variables.tf
-├── outputs.tf
-├── bootstrap/               # Окремий локальний state для S3 / DynamoDB
-├── modules/
-│   ├── s3-backend/
-│   ├── vpc/                 # Приватні/публічні підмережі, IGW, NAT
-│   ├── ecr/
-│   ├── eks/                 # EKS, node group, OIDC, EBS CSI
-│   ├── jenkins/             # Helm, Kaniko, IRSA для ECR
-│   ├── argo_cd/             # Helm і GitOps Application
-│   └── rds/                 # RDS або Aurora з одним writer
-├── charts/django-app/       # Helm-чарт застосунку
-├── django/                  # Застосунок і Dockerfile
-├── Jenkinsfile
-├── scripts/sync-db-secret.ps1
-└── examples/database-only/  # Окреме встановлення БД у готовій VPC
-```
-
-Усі модулі використовують одну VPC. NAT і EKS підключено до цього самого модуля
-мережі, приватні підмережі якого використовує база даних.
-Prometheus і Grafana не включено - це наступна тема.
-
-Усі наведені команди виконуються з кореня каталогу `lesson-db-module`.
-
-## Передумови
-
-Terraform >= 1.5, AWS CLI, Helm, kubectl і налаштовані облікові дані AWS.
-Регіон прикладів - `us-west-2`. Версії providers у lock-файлі: AWS 6.74.0,
-Helm 3.3.0, Kubernetes 2.38.0; є хеші Windows, Linux і macOS.
-
-Розгортання виконується у два етапи: спочатку AWS/EKS, потім Helm-сервіси.
-Helm і Kubernetes providers потребують уже доступного API EKS.
-`enable_ci_cd=false` залишає Jenkins і Argo CD вимкненими на першому етапі.
-
-## State і bootstrap
-
-У кореневому `backend.tf` задано **новий** ключ:
-`lesson-db-module/terraform.tfstate`. Ключ `lesson-5/terraform.tfstate` не використовується.
-Бакет і таблицю створює `bootstrap/` з окремим локальним state,
-тому вони не видаляються разом з основною інфраструктурою.
+Перевірте обліковий запис AWS. У разі використання власного форку змініть URL Git у Jenkinsfile, modules/jenkins/values.yaml і modules/argo_cd/argo_cd.tf. Перевірте доступність версії EBS CSI, зазначеної в modules/eks/variables.tf.
 
 ```powershell
+aws sts get-caller-identity
+aws eks describe-addon-versions --region us-west-2 --addon-name aws-ebs-csi-driver --kubernetes-version 1.37 --query 'addons[].addonVersions[].addonVersion'
 terraform -chdir=bootstrap init
 terraform -chdir=bootstrap plan
 terraform -chdir=bootstrap apply
 ```
 
-За замовчуванням бакет має ім'я `lesson-db-module-state-<AWS account ID>`,
-таблиця - `lesson-db-module-locks`. Імена відрізняються від попереднього завдання.
-Якщо вони вже зайняті ресурсами поза цим state, задай інші через змінні bootstrap
-або спочатку імпортуй наявні ресурси; повторне створення не замінює import.
-
-Після створення отримай імена та сформуй локальний конфіг:
+Збережіть локальний `bootstrap/terraform.tfstate` поза Git. Він потрібен для керування бакетом і таблицею. Для нового середовища без попереднього стану основного проєкту:
 
 ```powershell
 $bucket = terraform -chdir=bootstrap output -raw bucket_name
@@ -76,187 +24,115 @@ $table = terraform -chdir=bootstrap output -raw dynamodb_table_name
 @"
 bucket = "$bucket"
 dynamodb_table = "$table"
-"@ | Set-Content backend.s3.hcl
-```
-
-Для вже наявного локального state спочатку зроби резервну копію, потім мігруй:
-
-```powershell
-Copy-Item terraform.tfstate terraform.tfstate.before-s3
-terraform init -migrate-state '-backend-config=backend.s3.hcl'
-```
-
-Для нового checkout без локального state:
-
-```powershell
+"@ | Set-Content backend.s3.hcl -Encoding ASCII
 terraform init '-backend-config=backend.s3.hcl'
-```
-
-Звичайний запуск використовує `terraform init`, а не `init -backend=false`.
-Останній придатний лише для перевірки конфігурації без підключення backend.
-Не змінюй backend на старий ключ state і не копіюй старий state 8-9 поверх поточного.
-DynamoDB locking залишено відповідно до навчальної структури.
-
-## Етап 1: AWS, EKS і БД
-
-Приклад для Aurora:
-
-```powershell
-terraform fmt -check -recursive
 terraform validate
-terraform plan '-var-file=aurora.tfvars.example' '-var-file=infrastructure.tfvars.example'
-terraform apply '-var-file=aurora.tfvars.example' '-var-file=infrastructure.tfvars.example'
 ```
 
-Для звичайної RDS замість `aurora.tfvars.example` використовуй `terraform.tfvars.example`.
-Файл `infrastructure.tfvars.example` задає `enable_ci_cd=false` і EKS 1.37.
-Приватні підмережі зберігаються; додаються NAT і теги виявлення підмереж для EKS.
-Security Group БД дозволяє підключення від стандартної Security Group кластера,
-яку EKS також призначає вузлам managed node group. Порт БД у публічний доступ не відкривається.
+Ключ у S3 — `goit-final/terraform.tfstate`. Параметр dynamodb_table застарілий, але його збережено відповідно до вимог завдання.
 
-Після створення EKS налаштуй контекст і передай пароль БД у Kubernetes Secret:
+## 2. Інфраструктура і база даних
+
+Для обох етапів використовуйте той самий файл параметрів RDS. Перед застосуванням перевіряйте план, зокрема заміни й видалення.
 
 ```powershell
+terraform plan '-var-file=terraform.tfvars.example' '-var-file=infrastructure.tfvars.example'
+terraform apply '-var-file=terraform.tfvars.example' '-var-file=infrastructure.tfvars.example'
 $cluster = terraform output -raw eks_cluster_name
-aws eks update-kubeconfig --name $cluster --region us-west-2
-./scripts/sync-db-secret.ps1
+aws eks update-kubeconfig --region us-west-2 --name $cluster
+kubectl config current-context
+kubectl get nodes
+kubectl get pods -n kube-system
+.\scripts\sync-db-secret.ps1
+kubectl get secret django-db -n default
 ```
 
-Скрипт читає пароль із Secrets Manager у пам'ять і передає його в Secret `django-db`
-простору `default`. Пароль не записується в Git або Terraform state.
-Повторюй синхронізацію після ротації пароля й перезапускай відповідні pod-и.
-Приклад Django розрахований на PostgreSQL; гілка MySQL підтримується модулем БД,
-але для Django потребує іншого драйвера й налаштування рушія.
+Очікуються два вузли Ready та Secret django-db з одним ключем. Після зміни пароля RDS повторіть синхронізацію та перезапустіть Pod застосунку.
 
-## Етап 2: Jenkins і Argo CD
+## 3. CI/CD та моніторинг
 
 ```powershell
-terraform plan '-var-file=aurora.tfvars.example' '-var-file=ci-cd.tfvars.example'
-terraform apply '-var-file=aurora.tfvars.example' '-var-file=ci-cd.tfvars.example'
+terraform plan '-var-file=terraform.tfvars.example' '-var-file=ci-cd.tfvars.example'
+terraform apply '-var-file=terraform.tfvars.example' '-var-file=ci-cd.tfvars.example'
+helm list -A
+kubectl get all -n jenkins
+kubectl get all -n argocd
+kubectl get all -n monitoring
+kubectl top nodes
 ```
 
-У наступних plan/apply/destroy використовуй той самий режим БД та `enable_ci_cd`.
-Без `ci-cd.tfvars.example` Terraform запропонує видалити Helm-сервіси.
+Другий набір параметрів вмикає Jenkins, Argo CD, Prometheus, Grafana та Metrics Server. Зберігайте його для подальших змін, доки ці компоненти потрібні.
 
-Jenkins має job `django-ci`, шлях `lesson-db-module/Jenkinsfile`, гілку
-`lesson-db-module` і параметр ECR_REPOSITORY з URL створеного ECR.
-У Jenkins потрібно вручну створити credential типу Username with password
-з ID `github-gitops`: GitHub username і токен з правом запису до цього репозиторію.
-Токен у коді та Terraform відсутній. Перший build запускається вручну.
-Автоматичне опитування SCM не ввімкнено, щоб коміт image.tag у цю саму гілку
-не запускав нескінченний цикл збірок.
-
-Pipeline збирає Django через Kaniko, надсилає образ до ECR і змінює лише image.tag
-у `lesson-db-module/charts/django-app/values.yaml` гілки `lesson-db-module`.
-Argo CD відстежує цей шлях і гілку. Адреса БД, ім'я, користувач і ECR передаються
-через параметри Application; пароль читається з Kubernetes Secret.
-До першої збірки образу застосунок може мати ImagePullBackOff.
-Після запуску виконай міграції Django: `kubectl exec deployment/django-app -- python manage.py migrate`.
-
-Перевірка сервісів через port-forward:
+Запускайте кожен port-forward в окремому терміналі. Порт 18080 обрано через зайнятий локальний порт 8080. Для Argo CD використовується HTTPS.
 
 ```powershell
-kubectl -n jenkins port-forward svc/jenkins 8080:8080
-kubectl -n argocd port-forward svc/argo-cd-argocd-server 8081:443
+kubectl -n jenkins port-forward svc/jenkins 18080:8080
+kubectl -n argocd port-forward svc/argo-cd-argocd-server 18081:443
+kubectl -n monitoring port-forward svc/grafana 13000:80
 ```
 
-Ці команди виконуються в окремих терміналах: Jenkins `http://localhost:8080`,
-Argo CD `https://localhost:8081`. Паролі сервісів створюються Helm-чартами;
-їх можна отримати з Kubernetes Secrets після встановлення.
+| Інтерфейс | Користувач | Namespace / Secret / ключ пароля |
+|---|---|---|
+| [Jenkins](http://localhost:18080) | admin | jenkins / jenkins / jenkins-admin-password |
+| [Argo CD](https://localhost:18081) | admin | argocd / argocd-initial-admin-secret / password |
+| [Grafana](http://localhost:13000) | admin | monitoring / grafana / admin-password |
 
-HPA чарта Django потребує Metrics Server. Цей проєкт його не встановлює;
-без Metrics Server автомасштабування за CPU не працюватиме.
+Початкові паролі беріть локально з указаних Secret. Не додавайте їх у звіт чи Git.
 
-## Модуль БД
+1. У Jenkins створіть облікові дані типу Username with password з ID `github-gitops`. Вкажіть ім’я GitHub та токен з правом Contents: Read and write лише для цільового репозиторію.
+2. Відкрийте django-ci → Build with Parameters. Порівняйте ECR_REPOSITORY з `terraform output -raw ecr_repository_url` і запустіть збірку.
+3. У порожньому ECR до першої успішної збірки можливий ImagePullBackOff. Перевірте SUCCESS та появу нового коміту від Jenkins. Дочекайтеся синхронізації цієї ревізії в Argo CD.
+4. Перевірте готовність застосунку й виконайте міграції один раз для поточної версії.
 
-Приклад окремого використання та запуску: [examples/database-only](../examples/database-only/README.md).
-Для наявної мережі обов'язкові `name`, `vpc_id`, `subnet_ids`.
-
-- `name` - унікальний префікс імен БД та її груп, наприклад `example-db`.
-- `vpc_id` - ID наявної VPC, у якій створюється Security Group БД.
-- `subnet_ids` - список ID приватних підмереж цієї VPC щонайменше у двох різних зонах доступності.
-
-Вхід `allowed_security_group_ids` самого модуля - мапа `{ client = "sg-..." }`;
-ключі відомі під час plan, значення можуть надходити з EKS.
-Коренева змінна з тим самим ім'ям залишається набором додаткових відомих ID.
-
-Мінімальне підключення в проєкті з уже визначеним модулем VPC:
-
-```hcl
-module "rds" {
-  source                 = "./modules/rds"
-  name                   = "example-db"
-  vpc_id                 = module.vpc.vpc_id
-  subnet_ids             = module.vpc.private_subnet_ids
-  use_aurora             = false
-  engine                 = "postgres"
-  engine_version         = "16"
-  parameter_group_family = "postgres16"
-  instance_class         = "db.t3.micro"
-}
+```powershell
+kubectl -n argocd get applications
+kubectl -n default rollout status deployment/django-app --timeout=180s
+kubectl -n default exec deployment/django-app -- python manage.py migrate --noinput
+kubectl -n default get pods,svc,hpa
+kubectl -n default port-forward svc/django-app 8000:80
 ```
 
-| Змінна кореневого проєкту | Тип | За замовчуванням | Призначення |
-| --- | --- | --- | --- |
-| aws_region | string | us-west-2 | Регіон AWS |
-| project_name | string | lesson-db-module | Префікс і тег проєкту |
-| vpc_cidr | string | 10.20.0.0/16 | CIDR спільної VPC |
-| availability_zones | list(string) | us-west-2a, us-west-2b | Дві зони доступності |
-| use_aurora | bool | false | false: RDS; true: Aurora + writer |
-| engine | string | postgres | postgres або mysql |
-| engine_version | string | 16 | Версія рушія |
-| parameter_group_family | string | postgres16 | Сімейство параметрів |
-| instance_class | string | db.t3.micro | Клас; для Aurora з прикладу db.t4g.medium |
-| allocated_storage | number | 20 | gp3 диск RDS у ГіБ; Aurora не використовує |
-| db_name | string | appdb | Ім'я БД |
-| username | string | dbadmin | Головний користувач |
-| multi_az | bool | false | Резервний інстанс звичайної RDS |
-| backup_retention_period | number | 1 | RDS: 0-35, Aurora: 1-35 днів |
-| allowed_security_group_ids | set(string) | [] | Додаткові клієнти БД, крім EKS |
-| db_parameters | map(object) | {} | Перевизначення параметрів інстанса |
-| cluster_parameters | map(object) | {} | Параметри кластера Aurora |
-| deletion_protection | bool | false | Захист від видалення |
-| skip_final_snapshot | bool | true | Пропустити фінальний знімок навчальної БД |
-| final_snapshot_identifier | string або null | null | Ім'я знімка за skip_final_snapshot=false |
-| eks_version | string | 1.37 | Версія Kubernetes |
-| enable_ci_cd | bool | false | Другий етап: Jenkins та Argo CD |
+Перевірте [Django](http://localhost:8000/admin/login/). У Grafana відкрийте Dashboards → Kubernetes / Compute Resources / Cluster та перевірте графіки CPU і пам’яті.
 
-### Зміна типу БД та рушія
+## 4. Перевірка HPA
 
-Змінюй узгоджено `use_aurora`, `engine`, `engine_version`, `parameter_group_family`
-та `instance_class`. Підтримувані комбінації сімейств:
+Виконуйте тільки у власному навчальному кластері. Генератор працює до видалення Pod. Після збільшення кількості реплік натисніть Ctrl+C та обов’язково виконайте команду видалення.
 
-| Тип БД | use_aurora | engine | parameter_group_family | engine_version |
-| --- | --- | --- | --- | --- |
-| RDS PostgreSQL | false | postgres | postgres16 | 16 або доступна повна мінорна версія |
-| Aurora PostgreSQL | true | postgres | aurora-postgresql16 | 16.13 |
-| RDS MySQL | false | mysql | mysql8.0 | 8.0 або доступна повна мінорна версія |
-| Aurora MySQL | true | mysql | aurora-mysql8.0 | Повна версія AWS виду 8.0.mysql_aurora.3.x.y |
+```powershell
+kubectl -n default run load-generator --image=busybox:1.36 --restart=Never -- /bin/sh -c "while true; do wget -q -O /dev/null http://django-app/admin/login/; done"
+kubectl -n default get hpa -w
+```
 
-Для RDS у прикладі використано `db.t3.micro`, для Aurora - `db.t4g.medium`.
-Доступність конкретної версії й класу потрібно перевірити в обраному регіоні.
-Для MySQL також узгодь `db_parameters`: параметри PostgreSQL до нього не застосовуються.
-Перемикання RDS/Aurora замінює базу й не переносить дані.
-Базові параметри PostgreSQL: max_connections=100, log_statement=ddl, work_mem=4096 КБ.
-Для MySQL: max_connections=100, slow_query_log=1.
-Перевизначення: `db_parameters = { max_connections = { value = "150", apply_method = "pending-reboot" } }`.
-Кластерні параметри задаються так само через cluster_parameters.
+```powershell
+kubectl -n default delete pod load-generator --ignore-not-found
+kubectl -n default get hpa,pods
+```
 
-Основні outputs: db_endpoint, db_address, db_identifier, db_port, db_name,
-master_user_secret_arn, writer_identifier, ecr_repository_url, eks_cluster_name,
-eks_cluster_endpoint, eks_security_group_id, private_subnet_ids, public_subnet_ids.
+## 5. Завершення роботи
 
-## Видалення
+Перед видаленням перевірте обліковий запис, контекст, стан Terraform і потребу в резервних копіях. Для навчальної RDS ввімкнено skip_final_snapshot, а ECR дозволяє видалення з образами. Збережіть потрібні дані заздалегідь.
 
-EKS, NAT, вузли, база й інші ресурси створюють витрати після apply.
-Спочатку прибери застосунки й Helm-сервіси, поки EKS і CSI ще працюють:
-застосуй конфігурацію з enable_ci_cd=false. Перевір видалення LoadBalancer,
-PVC/PV та пов'язаних EBS-томів, створених Kubernetes, до видалення кластера.
-Потім виконай destroy AWS-частини з відповідним файлом БД.
-ECR має `force_delete=true`: destroy видаляє репозиторій разом з образами після збірок Jenkins.
+1. Зупиніть генератор і port-forward. Переконайтеся, що немає активних збірок. Синхронізуйте локальну гілку після коміту Jenkins.
+2. Спочатку вимкніть сервіси в робочому EKS. Перевірте план і застосуйте його тільки якщо видалення обмежене ресурсами другого етапу.
 
-Бакет і таблицю видаляй останніми. Перед цим зміни основний backend на local
-і виконай `terraform init -migrate-state`, щоб повернути state локально.
-Лише після цього можна видаляти bootstrap-ресурси; версійований S3-бакет потрібно
-попередньо очистити, не втративши потрібні резервні копії.
-State, секрети, локальні tfvars, backend.s3.hcl і плани не входять до Git та архіву.
+```powershell
+terraform plan '-var-file=terraform.tfvars.example' '-var-file=infrastructure.tfvars.example'
+terraform apply '-var-file=terraform.tfvars.example' '-var-file=infrastructure.tfvars.example'
+helm list -A
+kubectl get pvc -A
+kubectl get pv
+kubectl get svc -A
+```
+
+3. Перевірте, чи видалено диски Jenkins та балансувальники проєкту. Після перевірки плану основної інфраструктури підтвердьте видалення лише ресурсів цього проєкту.
+
+```powershell
+terraform plan -destroy '-var-file=terraform.tfvars.example' '-var-file=infrastructure.tfvars.example'
+terraform destroy '-var-file=terraform.tfvars.example' '-var-file=infrastructure.tfvars.example'
+terraform state list
+```
+
+4. Перевірте в AWS залишкові EC2, EBS, RDS, EKS, NAT Gateway, Elastic IP і балансувальники. Відкличте окремий тимчасовий токен Jenkins, якщо він більше не потрібен.
+5. Bootstrap має незалежний локальний стан. Якщо сховище більше не потрібне, збережіть захищену копію стану, від’єднайте основний проєкт від S3 через міграцію backend у local та перевірте її. Переконайтеся, що бакет і таблицю більше ніхто не використовує. Для повного видалення бакета потрібно окремо видалити всі непотрібні версії об’єктів і маркери видалення. Лише після цього перегляньте `terraform -chdir=bootstrap plan -destroy` і виконайте `terraform -chdir=bootstrap destroy`.
+
+Якщо запис стану перервався, збережіть аварійний файл і порівняйте його з віддаленим станом перед повторним запуском. Не видаляйте блокування активного процесу.
