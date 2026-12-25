@@ -5,8 +5,8 @@ locals {
       project = "default"
       source = {
         repoURL        = "https://github.com/VolodymyrPanchenko/goit_devops.git"
-        path           = "lesson-db-module/charts/django-app"
-        targetRevision = "lesson-db-module"
+        path           = "Project/charts/django-app"
+        targetRevision = "final-project"
         helm = {
           releaseName = "django-app"
           parameters = [

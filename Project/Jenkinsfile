@@ -10,8 +10,8 @@ pipeline {
     environment {
         ECR_REPOSITORY = "${params.ECR_REPOSITORY}"
         GITOPS_REPO_URL = 'https://github.com/VolodymyrPanchenko/goit_devops.git'
-        GITOPS_BRANCH = 'lesson-db-module'
-        GITOPS_VALUES_PATH = 'lesson-db-module/charts/django-app/values.yaml'
+        GITOPS_BRANCH = 'final-project'
+        GITOPS_VALUES_PATH = 'Project/charts/django-app/values.yaml'
     }
 
     stages {
@@ -35,8 +35,8 @@ pipeline {
                     sh '''#!/busybox/sh
 set -eu
 /kaniko/executor \
-    --context "$WORKSPACE/source/lesson-db-module/django" \
-    --dockerfile "$WORKSPACE/source/lesson-db-module/django/Dockerfile" \
+    --context "$WORKSPACE/source/Project/django" \
+    --dockerfile "$WORKSPACE/source/Project/django/Dockerfile" \
     --destination "$ECR_REPOSITORY:$IMAGE_TAG" \
     --cache=false
 '''

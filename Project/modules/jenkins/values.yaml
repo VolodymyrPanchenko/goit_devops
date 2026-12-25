@@ -38,10 +38,10 @@ controller:
                         remote {
                           url('https://github.com/VolodymyrPanchenko/goit_devops.git')
                         }
-                        branch('*/lesson-db-module')
+                        branch('*/final-project')
                       }
                     }
-                    scriptPath('lesson-db-module/Jenkinsfile')
+                    scriptPath('Project/Jenkinsfile')
                     lightweight(true)
                   }
                 }
