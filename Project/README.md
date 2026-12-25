@@ -21,24 +21,18 @@ kubectl -n argocd port-forward svc/argo-cd-argocd-server 18081:443
 ## Архітектура
 
 ```mermaid
-flowchart TD
-    Git[GitHub final-project] -->|Код| CI[Jenkins і Kaniko]
-    CI -->|Образ| ECR[Amazon ECR]
-    CI -->|Новий тег у values.yaml| Git
-    Git -->|Helm-чарт| CD[Argo CD]
+flowchart LR
+    Git[GitHub] -->|Код| CI
+    CI -->|Оновлення тегу| Git
+    CI -->|Публікація образу| ECR[Amazon ECR]
+    Git -->|Helm-чарт| CD
     subgraph EKS[Amazon EKS]
-        CI
-        CD
-        CD -->|Синхронізація| App[Django]
-        MS[Metrics Server] --> HPA[HPA]
-        HPA -->|Кількість реплік| App
-        K[Метрики вузлів і Pod] --> P[Prometheus]
-        P --> G[Grafana]
+        CI[Jenkins і Kaniko]
+        CD[Argo CD] -->|Розгортання| App[Django]
+        App -->|Метрики Pod| Monitoring[Prometheus і Grafana]
     end
     ECR -->|Завантаження образу| App
     App --> DB[(RDS PostgreSQL)]
-    SM[Secrets Manager] -->|Скрипт синхронізації| S[Kubernetes Secret]
-    S --> App
 ```
 
 | Компонент | Конфігурація під час перевірки |
@@ -47,7 +41,7 @@ flowchart TD
 | VPC | us-west-2, дві зони доступності, дві публічні та дві приватні підмережі, один NAT Gateway |
 | EKS | Kubernetes 1.37, два вузли t3.medium у приватних підмережах, EBS CSI для сховища Jenkins |
 | Безпека | IAM-ролі для сервісних облікових записів Jenkins Agent та EBS CSI. RDS приймає підключення від групи безпеки EKS на порту 5432 |
-| База даних | Приватний екземпляр RDS PostgreSQL 16, db.t3.micro, 20 GiB gp3, база appdb. Усі 18 міграцій Django виконано успішно |
+| База даних | Приватний екземпляр RDS PostgreSQL 16, db.t3.micro, 20 GiB gp3, база appdb. Пароль зберігається в AWS Secrets Manager. Усі 18 міграцій Django виконано успішно |
 | Доступ | Django, Jenkins, Argo CD та Grafana доступні через port-forward. Для Django використано ClusterIP |
 
 ## Результати перевірки
