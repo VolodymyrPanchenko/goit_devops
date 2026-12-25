@@ -17,7 +17,7 @@ podLabels: {}
 podSecurityContext: {}
 securityContext: {}
 service:
-  type: LoadBalancer
+  type: ClusterIP
   port: 80
 resources:
   requests:
