@@ -1,3 +1,4 @@
-# Layer after aurora.tfvars.example; AWS infrastructure before Helm/Kubernetes resources.
+# Stage 1: pass terraform.tfvars.example first, then this file. Keep the same RDS settings in stage 2.
+# Switching an existing RDS instance to Aurora replaces it without migrating its data.
 enable_ci_cd = false
 eks_version  = "1.37"

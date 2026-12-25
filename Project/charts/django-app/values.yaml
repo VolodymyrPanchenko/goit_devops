@@ -1,7 +1,7 @@
 # Argo CD supplies the ECR URL and RDS endpoint from Terraform outputs.
 replicaCount: 2
 image:
-  repository: example.dkr.ecr.us-west-2.amazonaws.com/lesson-db-module-ecr
+  repository: example.dkr.ecr.us-west-2.amazonaws.com/goit-final-ecr
   pullPolicy: IfNotPresent
   tag: "11641d03b37e-2"
 imagePullSecrets: []

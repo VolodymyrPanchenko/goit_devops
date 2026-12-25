@@ -6,6 +6,18 @@
 
 Під час перевірки Jenkins зібрав образ Django та опублікував його в Amazon ECR. Argo CD отримав новий тег із GitHub і оновив застосунок у Kubernetes. Обидві репліки пройшли перевірку готовності. Під навантаженням HPA збільшив кількість реплік із двох до шести.
 
+## Як перевірити проєкт
+
+**Argo CD.** У завданні наведено `svc/argocd-server`. У цьому кластері Helm створив сервіс `svc/argo-cd-argocd-server`. Для доступу з локального комп’ютера запустіть команду й відкрийте [Argo CD](https://localhost:18081).
+
+```powershell
+kubectl -n argocd port-forward svc/argo-cd-argocd-server 18081:443
+```
+
+**Структура репозиторію.** Jenkins читає [Project/Jenkinsfile](Jenkinsfile) за шляхом, указаним у [конфігурації завдання](modules/jenkins/values.yaml). Каталог [Project/django](django) містить Dockerfile, Compose і manage.py, а [playground](django/playground) — пакет налаштувань Django. Kaniko використовує каталог `Project/django` як контекст збірки.
+
+**База даних.** На обох етапах використовуйте `terraform.tfvars.example` для RDS PostgreSQL. Другим файлом передавайте спочатку `infrastructure.tfvars.example`, а на етапі встановлення сервісів — `ci-cd.tfvars.example`. Перехід на Aurora замінює базу без автоматичного перенесення даних.
+
 ## Архітектура
 
 ```mermaid
@@ -69,6 +81,18 @@ Argo CD синхронізував ту саму ревізію `8a982a9`. Ст�
 Відсоток обчислюється відносно запиту CPU контейнера (100m), тому може перевищувати 100%. HPA досяг встановленої межі в шість реплік.
 
 ![Зростання кількості реплік із двох до шести](docs/screenshots/04-hpa.webp)
+
+### 5. Перевірка образу та міграцій
+
+[Витяги з журналів](docs/verification.md) містять підтвердження публікації першого образу в ECR та результат виконання 18 міграцій. Для перевірки розгорнутої версії використовуйте тег збірки №2.
+
+```powershell
+kubectl get all -n jenkins
+kubectl get all -n argocd
+kubectl get all -n monitoring
+aws ecr describe-images --region us-west-2 --repository-name goit-final-ecr --image-ids imageTag=11641d03b37e-2 --query 'imageDetails[].{Tags:imageTags,Pushed:imagePushedAt,Digest:imageDigest}' --output table
+kubectl -n default exec deployment/django-app -- python manage.py showmigrations --list
+```
 
 ## Як відтворити
 
